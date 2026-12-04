@@ -1,0 +1,246 @@
+"""Run a preregistered workload under scripts/with_gpu_lock.sh.
+
+The child owns server startup, requests, route-specific validity checks, and
+shutdown. It appends one JSON object per observation to BELLOWS_SAMPLES. Each
+row contains a bool `warmup` and a `metrics` map from names with units to
+numbers or lists of numbers. Report a failure by exiting nonzero. Partial
+sample files and the child log are kept even if the attempt is invalid.
+"""
+
+import argparse
+import csv
+import fcntl
+import json
+import math
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+
+
+LOCK_PATH = Path("/tmp/bellows-gpu.lock")
+GPU_FIELDS = (
+    "name,driver_version,temperature.gpu,clocks.current.graphics,"
+    "clocks.current.sm,clocks.current.memory,enforced.power.limit"
+)
+PROCESS_FIELDS = "pid,process_name,used_gpu_memory"
+
+
+def require_gpu_lock():
+    lock = LOCK_PATH.stat()
+    fd = os.fstat(9)
+    if (lock.st_dev, lock.st_ino) != (fd.st_dev, fd.st_ino):
+        raise RuntimeError("fd 9 must refer to /tmp/bellows-gpu.lock")
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def command_output(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=15).stdout
+
+
+def ac_online(supplies=Path("/sys/class/power_supply")):
+    states = [
+        (supply / "online").read_text().strip()
+        for supply in supplies.iterdir()
+        if (supply / "type").read_text().strip() == "Mains"
+    ]
+    if not states or any(state not in {"0", "1"} for state in states):
+        raise ValueError("AC state unavailable from sysfs Mains supply")
+    return "1" in states
+
+
+def capture_environment(query=command_output, supplies=Path("/sys/class/power_supply")):
+    gpu_rows = list(csv.reader(query(
+        "nvidia-smi", f"--query-gpu={GPU_FIELDS}", "--format=csv,noheader,nounits"
+    ).splitlines(), skipinitialspace=True))
+    if len(gpu_rows) != 1:
+        raise ValueError(f"expected exactly one GPU, got {len(gpu_rows)}")
+    name, driver, temperature, graphics, sm, memory, limit = gpu_rows[0]
+    process_rows = csv.reader(query(
+        "nvidia-smi", f"--query-compute-apps={PROCESS_FIELDS}", "--format=csv,noheader,nounits"
+    ).splitlines(), skipinitialspace=True)
+    processes = [
+        {"pid": int(pid), "name": process_name, "gpu_memory_mib": used_memory}
+        for pid, process_name, used_memory in process_rows
+    ]
+    if not name or not driver:
+        raise ValueError("GPU name or driver is unavailable")
+    return {
+        "gpu_name": name,
+        "driver_version": driver,
+        "temperature_c": int(temperature),
+        "clocks_mhz": {"graphics": int(graphics), "sm": int(sm), "memory": int(memory)},
+        "power_limit_w": float(limit),
+        "ac_online": ac_online(supplies),
+        "other_gpu_processes": processes,
+    }
+
+
+def environment_errors(snapshot, expected_power_w):
+    errors = []
+    if snapshot["ac_online"] is not True:
+        errors.append("AC offline")
+    if snapshot["power_limit_w"] != expected_power_w:
+        errors.append(f"current power limit differs from {expected_power_w:g} W")
+    if snapshot["other_gpu_processes"]:
+        errors.append("other GPU compute processes present")
+    return errors
+
+
+def verify_preregistration(path, commit):
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("pre-registration needs a full commit SHA")
+    subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
+    registered = command_output("git", "show", f"{commit}:{path.as_posix()}")
+    if not registered or path.read_text() != registered:
+        raise ValueError("method file differs from the registered commit")
+
+
+def summarize(raw_path, n, warmup):
+    rows = [json.loads(line) for line in raw_path.read_text().splitlines()]
+    if len(rows) != n + warmup:
+        raise ValueError(f"expected {warmup} warm-up and {n} measured rows, got {len(rows)} total")
+    collected = {}
+    names = None
+    for index, row in enumerate(rows):
+        if row.get("warmup") is not (index < warmup):
+            raise ValueError(f"incorrect warm-up flag on observation {index + 1}")
+        metrics = row["metrics"]
+        if index < warmup:
+            continue
+        if names is None:
+            names = set(metrics)
+        if not names or set(metrics) != names:
+            raise ValueError("measured rows must have the same nonempty set of metrics")
+        for name, values in metrics.items():
+            if not isinstance(values, list):
+                values = [values]
+            if not values or any(type(value) not in {int, float} or not math.isfinite(value) for value in values):
+                raise ValueError(f"metric {name} requires finite numeric samples")
+            collected.setdefault(name, []).extend(values)
+
+    distributions = {}
+    for name, values in collected.items():
+        values.sort()
+        distributions[name] = {
+            "sample_count": len(values),
+            "p50": values[math.ceil(0.50 * len(values)) - 1],
+            "p95": values[math.ceil(0.95 * len(values)) - 1],
+        }
+    return distributions
+
+
+def write_summary(directory, metadata, errors):
+    path = directory / "summary.json"
+    with path.open("x") as file:
+        data = {**metadata, "valid": not errors, "invalid_reasons": errors}
+        json.dump(data, file, indent=2, sort_keys=True, allow_nan=False)
+        file.write("\n")
+    return path
+
+
+def run_workload(args):
+    require_gpu_lock()
+    # Check cleanliness before creating the raw files on a clean checkout.
+    sha = command_output("git", "rev-parse", "HEAD").strip()
+    dirty = bool(command_output("git", "status", "--porcelain"))
+    timestamp = datetime.now(UTC).isoformat(timespec="microseconds")
+    directory = Path("results", args.run_id)
+    directory.mkdir(parents=True, exist_ok=False)
+    raw_path = directory / "samples.jsonl"
+    raw_path.touch(exist_ok=False)
+
+    metadata = {
+        "git_sha": sha,
+        "git_dirty": dirty,
+        "preregistration_sha": args.prereg_sha,
+        "preregistration_file": str(args.prereg),
+        "command_line": [sys.executable, *sys.argv],
+        "workload_command_line": args.command,
+        "timestamp_utc": timestamp,
+        "python": platform.python_version(),
+        "pytorch": None,
+        "cuda": None,
+        "model_id": args.model,
+        "model_revision": args.revision,
+        "dtype": args.dtype,
+        "prompt_tokens": args.prompt_tokens,
+        "output_tokens": args.output_tokens,
+        "concurrency": args.concurrency,
+        "warmup": args.warmup,
+        "n": args.n,
+        "expected_power_limit_w": args.power_w,
+        "environment_start": None,
+        "environment_end": None,
+        "metrics": {},
+        "raw_samples": raw_path.name,
+    }
+    errors = ["dirty Git checkout"] if dirty else []
+    try:
+        metadata["environment_start"] = capture_environment()
+        errors.extend(f"start: {error}" for error in environment_errors(
+            metadata["environment_start"], args.power_w
+        ))
+        verify_preregistration(args.prereg, args.prereg_sha)
+        import torch
+
+        metadata["pytorch"] = str(torch.__version__)
+        metadata["cuda"] = torch.version.cuda
+        if not metadata["cuda"]:
+            errors.append("PyTorch has no CUDA build")
+        if not errors:
+            with (directory / "workload.log").open("x") as log:
+                subprocess.run(
+                    args.command, check=True, stdout=log, stderr=subprocess.STDOUT,
+                    env={**os.environ, "BELLOWS_SAMPLES": str(raw_path.resolve())},
+                )
+            metadata["metrics"] = summarize(raw_path, args.n, args.warmup)
+    except (Exception, KeyboardInterrupt) as error:
+        errors.append(f"workload: {type(error).__name__}: {error}")
+    finally:
+        try:
+            require_gpu_lock()
+            metadata["environment_end"] = capture_environment()
+            errors.extend(f"end: {error}" for error in environment_errors(
+                metadata["environment_end"], args.power_w
+            ))
+        except (Exception, KeyboardInterrupt) as error:
+            errors.append(f"end: {type(error).__name__}: {error}")
+        path = write_summary(directory, metadata, errors)
+        print(f"{'invalid' if errors else 'valid'}: {path}")
+    return int(bool(errors))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prereg", type=Path, required=True)
+    parser.add_argument("--prereg-sha", required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--revision", required=True)
+    parser.add_argument("--dtype", required=True)
+    parser.add_argument("--power-w", type=float, required=True)
+    for name in ("prompt-tokens", "output-tokens", "concurrency", "warmup", "n"):
+        parser.add_argument(f"--{name}", type=int, required=True)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.command[:1] == ["--"]:
+        args.command.pop(0)
+    if not args.command or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.run_id):
+        parser.error("expected a workload command and a safe run ID")
+    if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
+        parser.error("expected a full model revision SHA")
+    if (
+        min(args.prompt_tokens, args.output_tokens, args.warmup) < 0
+        or args.n < 2 or args.concurrency < 1
+        or not math.isfinite(args.power_w) or args.power_w <= 0
+    ):
+        parser.error("expected at least two measured observations and positive concurrency and power")
+    return run_workload(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
