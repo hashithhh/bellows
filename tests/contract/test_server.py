@@ -5,12 +5,12 @@ transports buffer the whole body and would hide streaming bugs.
 """
 
 import json
-import socket
 import threading
 import time
 from contextlib import contextmanager
 
 import pytest
+import support
 from support import require_module
 
 torch = pytest.importorskip("torch")
@@ -29,26 +29,10 @@ CODEC = ByteCodec()
 
 @contextmanager
 def serving(model, max_len=64, eos_ids=(), codec=CODEC):
-    """Engine + app + uvicorn in a background thread; yields (base_url, engine)."""
-    eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
-    eng.start()
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(server_mod.create_app(eng, codec), log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, "server did not start"
-        time.sleep(0.02)
-    try:
-        yield f"http://127.0.0.1:{port}", eng
-    finally:
-        server.should_exit = True
-        thread.join(15)
-        eng.stop()
-        sock.close()
+    with support.serving(
+        engine_mod, server_mod, model, codec, max_len=max_len, eos_ids=eos_ids
+    ) as s:
+        yield s
 
 
 def generate(base, body, timeout=30):
