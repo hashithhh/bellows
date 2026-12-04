@@ -209,6 +209,12 @@ def run_workload(args):
             ))
         except (Exception, KeyboardInterrupt) as error:
             errors.append(f"end: {type(error).__name__}: {error}")
+        details = directory / "details.json"
+        if details.exists():
+            try:
+                metadata["workload_details"] = json.loads(details.read_text())
+            except (OSError, ValueError) as error:
+                errors.append(f"workload details: {error}")
         path = write_summary(directory, metadata, errors)
         print(f"{'invalid' if errors else 'valid'}: {path}")
     return int(bool(errors))
