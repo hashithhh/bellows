@@ -1,0 +1,9 @@
+/home/hashithhh/projects/bellows-codex/.venv/vllm-smoke/bin/vllm serve /home/hashithhh/projects/bellows-codex/.venv/vllm-smoke-model --served-model-name Qwen/Qwen3-0.6B --host 127.0.0.1 --port 8765 --dtype bfloat16 --max-model-len 256 --gpu-memory-utilization 0.9 --enforce-eager --max-num-seqs 1 --max-num-batched-tokens 256 --disable-prefix-caching --generation-config vllm
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/hashithhh/projects/bellows-codex/bench/vllm/smoke.py", line 179, in <module>
+    smoke(Path(sys.argv[1]).resolve(strict=True), Path(os.environ["BELLOWS_SAMPLES"]))
+  File "/home/hashithhh/projects/bellows-codex/bench/vllm/smoke.py", line 154, in smoke
+    raise RuntimeError(f"request {index + 1} environment: {errors}, snapshot: {before}")
+RuntimeError: request 1 environment: ['current power limit differs from 60 W'], snapshot: {'gpu_name': 'NVIDIA GeForce RTX 4050 Laptop GPU', 'driver_version': '595.99.02', 'temperature_c': 42, 'clocks_mhz': {'graphics': 2130, 'sm': 2130, 'memory': 7001}, 'power_limit_w': 68.69, 'ac_online': True, 'other_gpu_processes': [], 'server_gpu_processes': [{'pid': 45872, 'name': 'VLLM::EngineCore', 'gpu_memory_mib': '4648'}]}
