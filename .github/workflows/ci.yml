@@ -27,3 +27,7 @@ jobs:
           uv run --no-project --python 3.12.16
           --with pytest==8.4.2 --with torch==2.15.0+cpu
           --index https://download.pytorch.org/whl/cpu python -m pytest -q
+      - name: Mutation runner fixture
+        run: >-
+          uv run --no-project --python 3.12.16 --with pytest==8.4.2
+          bash scripts/run_mutants.sh --fixture

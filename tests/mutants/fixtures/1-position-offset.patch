@@ -1,0 +1,7 @@
+--- a/tests/mutants/fixtures/toy_decode.py
++++ b/tests/mutants/fixtures/toy_decode.py
+@@ -6,3 +6,3 @@
+     token = prompt[-1]
+-    position = len(prompt)
++    position = len(prompt) + 1
+     generated = []
