@@ -129,7 +129,7 @@ def smoke(model_path, samples):
         "--dtype", "bfloat16", "--max-model-len", str(MAX_MODEL_LEN),
         "--gpu-memory-utilization", str(MEMORY_UTILIZATION), "--enforce-eager",
         "--max-num-seqs", "1", "--max-num-batched-tokens", str(MAX_MODEL_LEN),
-        "--no-enable-prefix-caching", "--generation-config", "vllm",
+        "--disable-prefix-caching", "--generation-config", "vllm",
     ]
     details = {
         "fit_verdict": "inconclusive",
