@@ -7,7 +7,7 @@ absent; the tests that need them skip instead (CI stays green before R1 lands).
 import json
 
 import pytest
-from support import SEED, TINY_CONFIG, write_checkpoint
+from support import SEED, TINY_CONFIG, TOL, write_checkpoint
 
 
 @pytest.fixture(scope="session")
@@ -75,3 +75,29 @@ def tiny_prompts():
     torch = pytest.importorskip("torch")
     g = torch.Generator().manual_seed(SEED + 2)
     return [torch.randint(0, 500, (n,), generator=g).tolist() for n in (1, 15, 16, 17, 20, 33)]
+
+
+@pytest.fixture(scope="session")
+def oracle_tokens(tiny_checkpoint, oracle):
+    """oracle_tokens(prompt, n): the oracle's greedy tokens on the tiny checkpoint.
+
+    Refuses (errors) when a step's top-1/top-2 margin is within 100x the tolerance: agreement
+    with the oracle at such a step would be luck, not evidence.
+    """
+    done = {}
+
+    def tokens(prompt, n):
+        key = (tuple(prompt), n)
+        if key not in done:
+            cur, out = list(prompt), []
+            for _ in range(n):
+                last = oracle(tiny_checkpoint, cur)[-1]
+                top2 = last.topk(2).values
+                margin = (top2[0] - top2[1]).item()
+                assert margin >= 100 * TOL["atol"], f"near-tie in the fixture: margin {margin:.3g}"
+                out.append(int(last.argmax()))
+                cur.append(out[-1])
+            done[key] = out
+        return list(done[key])
+
+    return tokens
