@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+# Model weights and HF cache never go in git
+*.safetensors
+*.bin
+hf_cache/
+# Profiler traces are large; commit summaries, not traces
+*.pt.trace.json
