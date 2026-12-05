@@ -66,17 +66,20 @@ def test_ties_go_to_the_lowest_id():
     assert harness.compare(judge([5], [3]))["divergences"] == []
     (d,) = harness.compare(judge([5], [5]))["divergences"]
     assert (d["judge_top1"], d["margin"]) == (3, 0.0)  # strict tier: a tie is a divergence
-    assert harness.compare(judge([5], [5]), eps=0.0)["allowed_near_ties"]  # ε = 0: exact ties only
+    zero = harness.compare(judge([5], [5]), eps=0.0)  # ε = 0 is token identity (B1.md §5)
+    assert len(zero["divergences"]) == 1 and zero["allowed_near_ties"] == []
 
 
-def test_bf16_allows_margin_up_to_and_including_eps():
-    logits = [0.0, 0.0, 0.0, 1.0, 0.75, 0.0, 0.0, 0.0]
+def test_bf16_allows_only_margins_below_eps():
+    # ADR-008: margin < ε. The case at exactly ε fails; ε is rounded strictly above the
+    # calibrated maximum (B1.md §6) so the calibration case itself is still allowed.
+    logits = [0.0, 0.0, 0.0, 1.0, 0.75, 0.0, 0.0, 0.0]  # margin 0.25
     judge = table_judge({(5,): logits})
+    below = harness.compare(judge([5], [4]), eps=0.26)
+    assert below["divergences"] == [] and len(below["allowed_near_ties"]) == 1
     at = harness.compare(judge([5], [4]), eps=0.25)
-    assert at["divergences"] == [] and len(at["allowed_near_ties"]) == 1
-    above = harness.compare(judge([5], [4]), eps=0.24)
-    assert len(above["divergences"]) == 1 and above["allowed_near_ties"] == []
-    assert at["allowance_covered_steps"] == 1 and above["allowance_covered_steps"] == 0
+    assert len(at["divergences"]) == 1 and at["allowed_near_ties"] == []
+    assert below["allowance_covered_steps"] == 1 and at["allowance_covered_steps"] == 0
 
 
 def test_review_counterexample_needs_e_judged_by_o():

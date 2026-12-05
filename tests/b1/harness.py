@@ -118,7 +118,7 @@ def compare(steps, eps=None):
     """Judge one candidate's steps (§4). `eps=None` is the strict tier; a number is the bf16 tier.
 
     A step diverges when the candidate's token is not the judge's top-1. Its margin is
-    `m_i = top1_logit - candidate_logit`. In the bf16 tier a divergence with `m_i <= eps` is an
+    `m_i = top1_logit - candidate_logit`. In the bf16 tier a divergence with `m_i < eps` is an
     allowed near-tie, and anything larger fails. Non-finite steps are listed, not compared; the
     caller decides whether they fail (R) or invalidate (O).
     """
@@ -132,7 +132,7 @@ def compare(steps, eps=None):
         top1 = s.top_ids[0]
         margin = s.top_logits[0] - s.token_logit
         per_step.append([s.token, top1, margin])
-        if eps is not None and len(s.top_logits) > 1 and s.top_logits[0] - s.top_logits[1] <= eps:
+        if eps is not None and len(s.top_logits) > 1 and s.top_logits[0] - s.top_logits[1] < eps:
             covered += 1
         if s.token == top1:
             continue
@@ -143,7 +143,7 @@ def compare(steps, eps=None):
             "margin": margin,
             "judge_top": [[a, b] for a, b in zip(s.top_ids, s.top_logits, strict=True)],
         }
-        (allowed if eps is not None and margin <= eps else divergences).append(entry)
+        (allowed if eps is not None and margin < eps else divergences).append(entry)
     return {
         "steps": len(steps),
         "divergences": divergences,

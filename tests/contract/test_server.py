@@ -6,7 +6,6 @@ transports buffer the whole body and would hide streaming bugs.
 
 import json
 import threading
-import time
 from contextlib import contextmanager
 
 import pytest
