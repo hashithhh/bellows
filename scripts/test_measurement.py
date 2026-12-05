@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,14 @@ def fixture_environment(directory, online="1", limit="60.00", processes=""):
         return processes
 
     return measurement.capture_environment(query=fake_query, supplies=directory)
+
+
+def fake_sampler(rows):
+    @contextmanager
+    def sampler(path):
+        path.write_text(rows)
+        yield
+    return sampler
 
 
 def write_fixture(directory):
@@ -136,6 +145,8 @@ class MeasurementTests(unittest.TestCase):
                     patch.object(measurement, "command_output", side_effect=["a" * 40, ""]),
                     patch.object(measurement, "capture_environment", return_value=snapshot),
                     patch.object(measurement, "verify_preregistration"),
+                    patch.object(measurement, "dynamic_boost_active", return_value=False),
+                    patch.object(measurement, "power_sampler", fake_sampler("t, 60.00, 41.2\n")),
                     patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
                 ):
                     self.assertEqual(measurement.run_workload(args), 1)
@@ -147,6 +158,75 @@ class MeasurementTests(unittest.TestCase):
                 self.assertEqual((directory / "samples.jsonl").read_text(), "partial\n")
             finally:
                 os.chdir(previous)
+
+    def test_in_run_power_samples_catch_dynamic_boost(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "power.csv"
+            path.write_text("t0, 60.00, 2.3\nt1, 60.00, 59.8\n")
+            self.assertEqual(measurement.power_sample_errors(path, 60), [])
+            # Shape of the 2026-12-05 load test: idle at 60 W, Boost lifts it mid-run.
+            path.write_text("t0, 60.00, 2.3\nt1, 70.01, 71.0\nt2, 75.00, 75.6\nt3, 60.00, 9.6\n")
+            self.assertEqual(measurement.power_sample_errors(path, 60),
+                             ["in-run power limit left 60 W (max 75 W)"])
+            path.write_text("")
+            self.assertEqual(measurement.power_sample_errors(path, 60), ["no in-run power samples"])
+            path.write_text("t0, [N/A], 2.3\n")
+            self.assertTrue(measurement.power_sample_errors(path, 60)[0].startswith("unreadable"))
+
+    def test_dynamic_boost_probe_uses_systemctl_exit_code(self):
+        calls = []
+
+        def fake_run(code):
+            def run(args, timeout):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, code)
+            return run
+
+        self.assertTrue(measurement.dynamic_boost_active(run=fake_run(0)))
+        self.assertFalse(measurement.dynamic_boost_active(run=fake_run(3)))
+        self.assertEqual(calls[0], ["systemctl", "is-active", "--quiet", "nvidia-powerd"])
+
+    def test_run_is_invalid_and_workload_skipped_when_boost_active_or_limit_moves(self):
+        from argparse import Namespace
+
+        for boost, rows, reason in [
+            (True, "t, 60.00, 1\n", "start: nvidia-powerd is active"),
+            (False, "t, 60.00, 1\nt, 75.00, 75\n", "run: in-run power limit left 60 W (max 75 W)"),
+        ]:
+            with TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                marker = root / "ran"
+                snapshot = fixture_environment(root)
+                args = Namespace(
+                    run_id="boost", prereg=Path("method.md"), prereg_sha="0" * 40,
+                    model="fixture", revision="0" * 40, dtype="bf16", prompt_tokens=2,
+                    output_tokens=2, concurrency=1, warmup=0, n=2, power_w=60,
+                    command=[sys.executable, "-c", (
+                        "import json, os; from pathlib import Path; "
+                        f"Path({str(marker)!r}).touch(); "
+                        "row = json.dumps({'warmup': False, 'metrics': {'ttft_ms': 1}}); "
+                        "Path(os.environ['BELLOWS_SAMPLES']).write_text(row + '\\n' + row + '\\n')"
+                    )],
+                )
+                previous = Path.cwd()
+                try:
+                    os.chdir(root)
+                    with (
+                        patch.object(measurement, "require_gpu_lock"),
+                        patch.object(measurement, "command_output", side_effect=["a" * 40, ""]),
+                        patch.object(measurement, "capture_environment", return_value=snapshot),
+                        patch.object(measurement, "verify_preregistration"),
+                        patch.object(measurement, "dynamic_boost_active", return_value=boost),
+                        patch.object(measurement, "power_sampler", fake_sampler(rows)),
+                        patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
+                    ):
+                        self.assertEqual(measurement.run_workload(args), 1)
+                    result = json.loads((root / "results/boost/summary.json").read_text())
+                    self.assertFalse(result["valid"])
+                    self.assertTrue(any(r.startswith(reason) for r in result["invalid_reasons"]), result)
+                    self.assertEqual(marker.exists(), not boost)
+                finally:
+                    os.chdir(previous)
 
 
 if __name__ == "__main__":
