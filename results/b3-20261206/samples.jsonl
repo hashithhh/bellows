@@ -1,0 +1,6 @@
+{"warmup": true, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
+{"warmup": false, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
+{"warmup": false, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
+{"warmup": false, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
+{"warmup": false, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
+{"warmup": false, "metrics": {"paged_resident": 18, "padded_resident": 9, "exact_resident": 18, "paged_over_padded": 2.0}}
