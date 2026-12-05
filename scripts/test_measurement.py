@@ -43,9 +43,9 @@ def fake_sampler(rows):
     @contextmanager
     def sampler(path, window):
         path.write_text(rows)
-        window.update(start_s=0.0, rows_at_start=1)
+        window.update(observed=[0.0, 0.05, 0.12], start_s=0.01)
         yield
-        window.update(end_s=0.1, rows_at_end=1, rows_after_end=len(rows.splitlines()))
+        window.update(end_s=0.1)
     return sampler
 
 
@@ -160,6 +160,7 @@ class MeasurementTests(unittest.TestCase):
                     patch.object(measurement, "capture_environment", return_value=snapshot),
                     patch.object(measurement, "verify_preregistration"),
                     patch.object(measurement, "dynamic_boost_active", return_value=False),
+                    patch.object(measurement, "boost_activated_since", return_value=False),
                     patch.object(measurement, "power_sampler", fake_sampler(stamped(60, 60))),
                     patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
                 ):
@@ -194,24 +195,42 @@ class MeasurementTests(unittest.TestCase):
     def test_power_samples_must_cover_the_workload_without_gaps(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "power.csv"
-            # 3 s workload on the monotonic clock, 15 rows arrived during it.
-            window = {"start_s": 10.0, "end_s": 13.0, "rows_at_start": 1, "rows_at_end": 16, "rows_after_end": 17}
             path.write_text(stamped(*[60] * 17))
-            self.assertEqual(measurement.power_sample_errors(path, 60, window), [])
-            # One row then silence: the stalled-but-alive sampler. Its row count
-            # does not grow, whatever the wall clock says.
-            stalled = {**window, "rows_at_end": 1, "rows_after_end": 2}
-            self.assertIn("too few power samples during the workload: 0 in 3000 ms",
+            # 3 s workload on the monotonic clock; a row seen every 0.2 s.
+            steady = {"start_s": 0.1, "end_s": 3.0, "observed": [0.2 * i for i in range(17)]}
+            self.assertEqual(measurement.power_sample_errors(path, 60, steady), [])
+            # Review probe: rows seen at 0, 2.8, 2.8, 3.05 s with tidy 0.5 s stamps.
+            # Row totals look fine; the 2.8 s with nothing seen must not.
+            burst = {"start_s": 0.0, "end_s": 3.0, "observed": [0.0, 2.8, 2.8, 3.05]}
+            path.write_text(stamped(60, 60, 60, 60, step_ms=500))
+            self.assertIn("no power sample seen for 2800 ms during the workload (limit 1500 ms)",
+                          measurement.power_sample_errors(path, 60, burst))
+            # One row then silence: nothing after the end.
+            stalled = {"start_s": 0.1, "end_s": 3.0, "observed": [0.0]}
+            self.assertIn("power samples do not bracket the workload",
                           measurement.power_sample_errors(path, 60, stalled))
             # A backward wall-clock step makes the stamps go backwards: refuse.
             path.write_text(stamped(60, 60) + stamped(60))
-            errors = measurement.power_sample_errors(path, 60, {**window, "rows_at_end": 3})
+            errors = measurement.power_sample_errors(path, 60, steady)
             self.assertTrue(any("backwards" in error for error in errors), errors)
             path.write_text(stamped(60, 60, step_ms=3200))
-            errors = measurement.power_sample_errors(path, 60, {**window, "rows_at_end": 2})
-            self.assertTrue(any("gap" in error for error in errors), errors)
+            errors = measurement.power_sample_errors(path, 60, steady)
+            self.assertTrue(any("ms gap" in error for error in errors), errors)
             self.assertEqual(measurement.power_sample_errors(path, 60, {}),
                              ["power sampling did not span the workload"])
+
+    def test_boost_activation_time_comes_from_systemd_monotonic_stamp(self):
+        def fake_run(stdout, code=0):
+            def run(args, capture_output, text, timeout):
+                self.assertEqual(args[:3], ["systemctl", "show", "nvidia-powerd"])
+                return subprocess.CompletedProcess(args, code, stdout=stdout, stderr="")
+            return run
+
+        self.assertFalse(measurement.boost_activated_since(100.0, run=fake_run("21740610\n")))
+        self.assertTrue(measurement.boost_activated_since(100.0, run=fake_run("100500000\n")))
+        for stdout, code in [("", 0), ("n/a\n", 0), ("5\n", 1)]:
+            with self.assertRaisesRegex(ValueError, "indeterminate"):
+                measurement.boost_activated_since(100.0, run=fake_run(stdout, code))
 
     def test_dynamic_boost_probe_requires_a_known_state(self):
         calls = []
@@ -268,6 +287,7 @@ class MeasurementTests(unittest.TestCase):
             (True, stamped(60, 60), "start: nvidia-powerd is active"),
             (False, stamped(60, 75), "run: in-run power limit left 60 W (max 75 W)"),
             ([False, True], stamped(60, 60), "end: nvidia-powerd is active"),
+            ([False, False, "flicker"], stamped(60, 60), "end: nvidia-powerd was activated during the run"),
         ]:
             with TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -292,7 +312,10 @@ class MeasurementTests(unittest.TestCase):
                         patch.object(measurement, "command_output", side_effect=["a" * 40, ""]),
                         patch.object(measurement, "capture_environment", return_value=snapshot),
                         patch.object(measurement, "verify_preregistration"),
-                        patch.object(measurement, "dynamic_boost_active", side_effect=boost if isinstance(boost, list) else [boost] * 2),
+                        patch.object(measurement, "dynamic_boost_active",
+                                     side_effect=boost[:2] if isinstance(boost, list) else [boost] * 2),
+                        patch.object(measurement, "boost_activated_since",
+                                     return_value=isinstance(boost, list) and "flicker" in boost),
                         patch.object(measurement, "power_sampler", fake_sampler(rows)),
                         patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
                     ):

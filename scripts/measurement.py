@@ -20,6 +20,7 @@ import platform
 import re
 import subprocess
 import sys
+import threading
 import time
 
 
@@ -130,21 +131,47 @@ def complete_lines(path):
     return path.read_text().split("\n")[:-1]
 
 
+def boost_activated_since(t_mono, run=subprocess.run):
+    # systemd stamps unit transitions on CLOCK_MONOTONIC, the clock behind
+    # time.monotonic on Linux, so a Boost start-and-stop inside the run shows
+    # up even when both state probes read "inactive".
+    result = run(["systemctl", "show", "nvidia-powerd", "-p", "ActiveEnterTimestampMonotonic", "--value"],
+                 capture_output=True, text=True, timeout=15)
+    value = result.stdout.strip()
+    if result.returncode != 0 or not value.isdigit():
+        raise ValueError(f"nvidia-powerd activation time is indeterminate: {value!r}, exit {result.returncode}")
+    return int(value) > t_mono * 1_000_000
+
+
 @contextmanager
 def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_timeout_s=10,
-                  clock=time.monotonic, sleep=time.sleep):
+                  clock=time.monotonic, sleep=time.sleep, poll_s=0.02):
     """Sample the enforced limit around the workload and fill window with what was seen.
 
-    Coverage is judged on this process's monotonic clock and on rows observed
-    arriving, never by comparing nvidia-smi's wall-clock stamps with ours: a
-    backward clock step would let an old row pass as a new one.
+    window["observed"] holds the monotonic time at which each new row was seen
+    arriving. Coverage is judged from those times, not from nvidia-smi's wall
+    stamps (a clock step) or from row totals (rows that arrive in a burst).
     """
+    observed = window.setdefault("observed", [])
+    stop = threading.Event()
+
+    def watch():
+        seen = 0
+        while not stop.is_set():
+            count = len(complete_lines(path))
+            if count > seen:
+                observed.append(clock())
+                seen = count
+            sleep(poll_s)
+
     with path.open("x") as file, path.with_suffix(".err").open("x") as errors:
         sampler = subprocess.Popen(
             ["nvidia-smi", f"--query-gpu={POWER_SAMPLE_FIELDS}", "--format=csv,noheader,nounits",
              f"--loop-ms={interval_ms}"],
             stdout=file, stderr=errors,
         )
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
         try:
             # Start the workload only after one complete, valid sample, or the
             # opening of the run would go unwatched.
@@ -152,22 +179,25 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
             while not complete_lines(path):
                 if sampler.poll() is not None or clock() > deadline:
                     raise RuntimeError("power sampler produced no sample before the workload")
-                sleep(0.05)
+                sleep(poll_s)
             parse_power_sample(complete_lines(path)[0])
-            window["start_s"], window["rows_at_start"] = clock(), len(complete_lines(path))
+            if not observed:  # the watcher may not have polled yet
+                observed.append(clock())
+            window["start_s"] = clock()
             yield
-            window["end_s"], window["rows_at_end"] = clock(), len(complete_lines(path))
-            # A row that arrives after the workload proves the sampler was still
-            # sampling at the end; a live but stalled sampler never writes one.
+            window["end_s"] = clock()
+            # A row seen after the workload proves the sampler was still sampling
+            # at the end; a live but stalled sampler never delivers one.
             deadline = window["end_s"] + 3 * interval_ms / 1000 + 2
-            while len(complete_lines(path)) <= window["rows_at_end"]:
+            while not observed or observed[-1] <= window["end_s"]:
                 if sampler.poll() is not None:
                     raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
                 if clock() > deadline:
                     raise RuntimeError("power sampler stalled: no sample after the workload ended")
-                sleep(0.05)
-            window["rows_after_end"] = len(complete_lines(path))
+                sleep(poll_s)
         finally:
+            stop.set()
+            watcher.join(timeout=5)
             if sampler.poll() is None:
                 sampler.terminate()
             sampler.wait(timeout=15)
@@ -187,15 +217,21 @@ def power_sample_errors(path, expected_power_w, window=None, interval_ms=POWER_S
     if any(limit != expected_power_w for _, limit in samples):
         errors.append(f"in-run power limit left {expected_power_w:g} W (max {highest:g} W)")
     if window is not None:
-        if not {"start_s", "end_s", "rows_at_start", "rows_at_end", "rows_after_end"} <= window.keys():
+        observed = window.get("observed", [])
+        if "start_s" not in window or "end_s" not in window or not observed:
             errors.append("power sampling did not span the workload")
             return errors
-        # At most one row per 3 intervals may go missing, judged on our own clock.
-        elapsed_ms = (window["end_s"] - window["start_s"]) * 1000
-        needed = math.floor(elapsed_ms / (3 * interval_ms))
-        seen = window["rows_at_end"] - window["rows_at_start"]
-        if seen < needed:
-            errors.append(f"too few power samples during the workload: {seen} in {elapsed_ms:.0f} ms")
+        start, end = window["start_s"], window["end_s"]
+        before = [t for t in observed if t <= start]
+        after = [t for t in observed if t > end]
+        if not before or not after:
+            errors.append("power samples do not bracket the workload")
+        else:
+            seen = [before[-1], *[t for t in observed if start < t <= end], after[0]]
+            gap = max(b - a for a, b in zip(seen, seen[1:])) * 1000
+            if gap > 3 * interval_ms:
+                errors.append(f"no power sample seen for {gap:.0f} ms during the workload "
+                              f"(limit {3 * interval_ms} ms)")
         stamps = [stamp for stamp, _ in samples]
         if any(b < a for a, b in zip(stamps, stamps[1:])):
             errors.append("power sample timestamps went backwards (clock step); coverage unprovable")
@@ -295,6 +331,7 @@ def run_workload(args):
         "power_samples": None,
     }
     errors = ["dirty Git checkout"] if dirty else []
+    run_start_s = time.monotonic()
     try:
         metadata["environment_start"] = capture_environment()
         errors.extend(f"start: {error}" for error in environment_errors(
@@ -331,6 +368,8 @@ def run_workload(args):
             # Boost started mid-run may not have lifted the limit yet; check the daemon too.
             if dynamic_boost_active():
                 errors.append("end: nvidia-powerd is active (Dynamic Boost can raise the power limit)")
+            elif boost_activated_since(run_start_s):
+                errors.append("end: nvidia-powerd was activated during the run")
             errors.extend(f"end: {error}" for error in environment_errors(
                 metadata["environment_end"], args.power_w
             ))
