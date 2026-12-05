@@ -57,7 +57,19 @@ def eos(lively_cases):
     pytest.fail("no usable EOS id in the lively cases")
 
 
-def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
+def engine_kwargs(cache, model):
+    if cache == "contiguous":
+        return {}
+    from bellows.kv.allocator import KVPool
+
+    # Block size 4 so the lively prompts (up to 33 + 32 tokens) cross many block edges; the
+    # pool holds one request at a time with room to spare (Phase 2, docs/prereg/B1.md).
+    return {"kv_pool": KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")}
+
+
+# Phase 2: B1 at batch 1 must pass through the paged path as well as the Phase 1 cache.
+@pytest.mark.parametrize("cache", ["contiguous", "paged"])
+def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
     n = len(lively_cases[0][1])
     eos_prompt, eos_id = eos
     from torch.nn.attention import SDPBackend, sdpa_kernel
@@ -71,7 +83,8 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
     environment = harness.arithmetic_environment()
     with (
         sdpa_kernel(SDPBackend.MATH),
-        serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id}) as (base, _),
+        serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id},
+                **engine_kwargs(cache, model)) as (base, _),
     ):
         result = harness.run_b1(
             prompts,

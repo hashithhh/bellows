@@ -80,7 +80,7 @@ def write_checkpoint(directory, state_dict, config=None):
 
 
 @contextmanager
-def serving(engine_mod, server_mod, model, codec, *, max_len=64, eos_ids=()):
+def serving(engine_mod, server_mod, model, codec, *, max_len=64, eos_ids=(), **engine_kwargs):
     """Engine + app + a real uvicorn server on a free loopback port; yields (base_url, engine).
 
     A real socket, not an in-process ASGI transport: httpx's ASGITransport buffers the whole body
@@ -91,7 +91,7 @@ def serving(engine_mod, server_mod, model, codec, *, max_len=64, eos_ids=()):
     # Each cleanup is registered as soon as its resource exists, so a failure before the yield
     # (bind, app creation, a server that never starts) still stops the engine thread.
     with ExitStack() as cleanup:
-        eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
+        eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids, **engine_kwargs)
         eng.start()
         cleanup.callback(eng.stop)
         sock = cleanup.enter_context(socket.socket())
