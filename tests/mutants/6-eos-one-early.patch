@@ -1,16 +1,15 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index 8c22272..12cdf2c 100644
+index 0cf0548..5dd0e23 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -135,10 +135,10 @@ class Engine:
-                 token = int(torch.argmax(self.model(ids, cache)[-1]))
-                 if t_first is None:
-                     t_first = time.perf_counter()
--                request.events.put(Token(token))
-                 if token in self.eos_ids and not request.ignore_eos:
-                     self._finish(request, "eos", None, t_first)
-                     return
-+                request.events.put(Token(token))
-                 if n == request.max_new_tokens:
-                     break
-                 next_input = [token]
+@@ -153,9 +153,9 @@ class Engine:
+             token = int(torch.argmax(self.model(ids, cache)[-1]))
+             if timing["t_first"] is None:
+                 timing["t_first"] = time.perf_counter()
+-            request.events.put(Token(token))
+             if token in self.eos_ids and not request.ignore_eos:
+                 return "eos"
++            request.events.put(Token(token))
+             if n == request.max_new_tokens:
+                 break
+             next_input = [token]
