@@ -189,7 +189,9 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
             window["start_s"] = clock()
             yield
             window["end_s"] = clock()
-            window["rows_at_end"] = observed[-1][1]
+            # Count the file itself: the watcher may lag, and a row it has not
+            # seen yet was still written before the workload returned.
+            window["rows_at_end"] = len(complete_lines(path))
             # A distinct row seen after the workload proves the sampler was still
             # sampling at the end; a live but stalled sampler never delivers one.
             deadline = window["end_s"] + 3 * interval_ms / 1000 + 2
@@ -229,7 +231,8 @@ def power_sample_errors(path, expected_power_w, window=None, interval_ms=POWER_S
         times = [t for t, _ in observed]
         counts = [n for _, n in observed]
         before = [t for t in times if t <= start]
-        after = [t for t in times if t > end]
+        rows_at_end = window.get("rows_at_end")
+        after = [t for t, n in observed if t > end and rows_at_end is not None and n > rows_at_end]
         if any(b <= a for a, b in zip(counts, counts[1:])):
             errors.append("power observations do not name distinct rows")
         elif not before or not after:
