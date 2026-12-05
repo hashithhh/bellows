@@ -68,7 +68,7 @@ character in half), the remainder, U+FFFD included, goes in the final event's `t
 | S1 | Over real HTTP, token ids equal the oracle's greedy ids, then one final event (`length`, `num_tokens`) | `test_s1_stream_matches_oracle` |
 | S2 | The text rule, on a scripted sequence that splits multi-byte characters, and on one cut mid-character | `test_s2_text_rule`, `test_s2_cut_mid_character` |
 | S3 | Unknown fields and sampling parameters → 422; bad values → 422; too long → 400; no stream started | `test_s3_rejections` |
-| S4 | `/health` answers within 0.5 s while a slow stream is in progress (the event loop is free) | `test_s4_health_while_streaming` |
+| S4 | `/health` answers while a stream is held mid-generation by the engine (the event loop is free) | `test_s4_health_while_streaming` |
 | S5 | EOS: the EOS token is the last token event, reason `eos`; with `ignore_eos`, all tokens, reason `length` | `test_s5_eos` |
 | S6 | `prompt_token_ids` equals `tokenizer.encode(prompt)` | `test_s1_stream_matches_oracle` |
 | S7 | An engine error mid-stream ends that stream with a final event `reason="error"`; the next request works | `test_s7_error_mid_stream` |

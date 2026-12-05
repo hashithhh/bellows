@@ -150,14 +150,18 @@ def test_s3_rejections(body, status):
 
 
 def test_s4_health_while_streaming():
-    slow = ScriptedModel(prompt_len=2, script=list(range(10, 40)), delay=0.05)
-    with serving(slow) as (base, _):
+    # The engine is held at step 3 until /health has answered. A server whose event loop waits on
+    # the engine cannot answer while it is held, so the request times out and the test fails. No
+    # wall-clock threshold: a slow CI runner only makes a passing run slower.
+    gate = threading.Event()
+    gated = ScriptedModel(prompt_len=2, script=list(range(10, 20)), gate=gate, gate_at=3)
+    with serving(gated) as (base, _):
         first_token = threading.Event()
         result = {}
 
         def stream():
-            with httpx.Client(timeout=30) as client:
-                body = {"prompt": "hi", "max_new_tokens": 30, "ignore_eos": True}
+            with httpx.Client(timeout=60) as client:
+                body = {"prompt": "hi", "max_new_tokens": 10, "ignore_eos": True}
                 with client.stream("POST", f"{base}/generate", json=body) as r:
                     lines = []
                     for line in r.iter_lines():
@@ -168,14 +172,14 @@ def test_s4_health_while_streaming():
 
         t = threading.Thread(target=stream)
         t.start()
-        assert first_token.wait(15)
-        started = time.monotonic()
-        r = httpx.get(f"{base}/health", timeout=5)
-        latency = time.monotonic() - started
-        t.join(30)
+        try:
+            assert first_token.wait(15)
+            r = httpx.get(f"{base}/health", timeout=10)
+        finally:
+            gate.set()  # bounded cleanup whether or not /health answered
+            t.join(30)
     assert r.status_code == 200 and r.json() == {"status": "ok"}
-    assert latency < 0.5, f"/health took {latency:.2f}s while a stream was running"
-    assert len(result["lines"]) == 31  # the stream itself was not disturbed
+    assert len(result["lines"]) == 11  # the stream itself was not disturbed
 
 
 def test_s5_eos():

@@ -25,14 +25,18 @@ class ScriptedModel(torch.nn.Module):
 
     The step is worked out from how many tokens the cache has seen, so it works for a one-shot
     prefill or a token-by-token one. `fail_at` raises once, at that step, then behaves.
+    `gate_at` holds the forward for that step until `gate` is set (at most 30 s).
     """
 
-    def __init__(self, prompt_len, script, *, vocab=512, delay=0.0, fail_at=None):
+    def __init__(
+        self, prompt_len, script, *, vocab=512, delay=0.0, fail_at=None, gate=None, gate_at=None
+    ):
         super().__init__()
         self.w = torch.nn.Parameter(torch.zeros(1), requires_grad=False)  # fp32, like the model
         self.config = SimpleNamespace(vocab_size=vocab)
         self.prompt_len, self.script, self.vocab = prompt_len, list(script), vocab
         self.delay, self.fail_at = delay, fail_at
+        self.gate, self.gate_at = gate, gate_at
 
     def new_cache(self, max_len):
         return FakeCache(max_len)
@@ -49,6 +53,8 @@ class ScriptedModel(torch.nn.Module):
         if self.delay:
             time.sleep(self.delay)
         step = total - self.prompt_len
+        if self.gate is not None and step == self.gate_at:
+            self.gate.wait(30)
         if self.fail_at is not None and step == self.fail_at:
             self.fail_at = None
             raise RuntimeError("injected failure")
