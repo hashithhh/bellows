@@ -197,22 +197,28 @@ class MeasurementTests(unittest.TestCase):
             path = Path(temporary) / "power.csv"
             path.write_text(stamped(*[60] * 17))
             # 3 s workload on the monotonic clock; a row seen every 0.2 s.
-            steady = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.2 * i, i + 1] for i in range(17)]}
+            steady = {"start_s": 0.1, "end_s": 3.0, "rows_at_end": 16, "observed": [[0.2 * i, i + 1] for i in range(17)]}
             self.assertEqual(measurement.power_sample_errors(path, 60, steady), [])
             # Review probe: rows seen at 0, 2.8, 2.8, 3.05 s with tidy 0.5 s stamps.
             # Row totals look fine; the 2.8 s with nothing seen must not.
-            burst = {"start_s": 0.0, "end_s": 3.0, "observed": [[0.0, 1], [2.8, 2], [2.8, 3], [3.05, 4]]}
+            burst = {"start_s": 0.0, "end_s": 3.0, "rows_at_end": 3, "observed": [[0.0, 1], [2.8, 2], [2.8, 3], [3.05, 4]]}
             path.write_text(stamped(60, 60, 60, 60, step_ms=500))
             self.assertIn("no power sample seen for 2800 ms during the workload (limit 1500 ms)",
                           measurement.power_sample_errors(path, 60, burst))
             # One row then silence: nothing after the end.
-            stalled = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.0, 1]]}
+            stalled = {"start_s": 0.1, "end_s": 3.0, "rows_at_end": 1, "observed": [[0.0, 1]]}
             self.assertIn("power samples do not bracket the workload",
                           measurement.power_sample_errors(path, 60, stalled))
             # Review probe on 1c35f70: one row recorded on both sides of the run.
-            same_row = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.0, 1], [3.1, 1]]}
+            same_row = {"start_s": 0.1, "end_s": 3.0, "rows_at_end": 1, "observed": [[0.0, 1], [3.1, 1]]}
             self.assertIn("power observations do not name distinct rows",
                           measurement.power_sample_errors(path, 60, same_row))
+            # Review probe on 76c1376: the watcher sees, late, a row written
+            # before the workload returned. It must not count as the after-row.
+            lagged = {"start_s": 0.1, "end_s": 3.0, "rows_at_end": 2,
+                      "observed": [[0.0, 1], [1.4, 2], [3.2, 2]]}
+            self.assertIn("power samples do not bracket the workload",
+                          measurement.power_sample_errors(path, 60, {**lagged, "observed": [[0.0, 1], [3.2, 2]]}))
             # A backward wall-clock step makes the stamps go backwards: refuse.
             path.write_text(stamped(60, 60) + stamped(60))
             errors = measurement.power_sample_errors(path, 60, steady)
