@@ -1,7 +1,9 @@
 """Fixed-length Bellows SSE requests with client-side timestamps."""
 
 import asyncio
+from contextlib import contextmanager
 from dataclasses import dataclass
+import gc
 import json
 import math
 import random
@@ -113,6 +115,23 @@ async def request(client: httpx.AsyncClient, workload: Workload, request_id, sch
     return Sample(request_id, scheduled_ns, send_ns, tuple(token_ns), time.perf_counter_ns())
 
 
+@contextmanager
+def frozen_heap():
+    """Move every object that exists before the run out of the collector's reach.
+
+    A full collection scans every tracked object. In a process that has imported torch and
+    transformers that took 84 ms on 2026-12-05, inside a timed request, and was read as server
+    latency. Frozen objects are never scanned, so a collection during the run only walks what
+    the run allocated.
+    """
+    gc.collect()
+    gc.freeze()
+    try:
+        yield
+    finally:
+        gc.unfreeze()
+
+
 async def closed_loop(client: httpx.AsyncClient, workload: Workload, *, count, concurrency):
     """Send one request at a time in each worker."""
     if not 1 <= concurrency <= count:
@@ -121,8 +140,9 @@ async def closed_loop(client: httpx.AsyncClient, workload: Workload, *, count, c
     async def worker(index):
         return [await request(client, workload, i) for i in range(index, count, concurrency)]
 
-    async with asyncio.TaskGroup() as group:
-        workers = [group.create_task(worker(i)) for i in range(concurrency)]
+    with frozen_heap():
+        async with asyncio.TaskGroup() as group:
+            workers = [group.create_task(worker(i)) for i in range(concurrency)]
     return sorted((sample for task in workers for sample in task.result()), key=lambda sample: sample.request_id)
 
 
@@ -138,11 +158,12 @@ async def poisson(client: httpx.AsyncClient, workload: Workload, *, count, rate,
         return await request(client, workload, index, scheduled_ns)
 
     rng = random.Random(seed)
-    epoch_ns = time.perf_counter_ns()
-    offset_s = 0.0
-    async with asyncio.TaskGroup() as group:
-        tasks = []
-        for index in range(count):
-            tasks.append(group.create_task(arrival(index, epoch_ns + round(offset_s * 1_000_000_000))))
-            offset_s += rng.expovariate(rate)
+    with frozen_heap():
+        epoch_ns = time.perf_counter_ns()
+        offset_s = 0.0
+        async with asyncio.TaskGroup() as group:
+            tasks = []
+            for index in range(count):
+                tasks.append(group.create_task(arrival(index, epoch_ns + round(offset_s * 1_000_000_000))))
+                offset_s += rng.expovariate(rate)
     return [task.result() for task in tasks]
