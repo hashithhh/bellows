@@ -1,0 +1,3 @@
+{"metrics": {"itl_ms": [88, 77], "ttft_ms": 99}, "warmup": true}
+{"metrics": {"itl_ms": [2, 3], "ttft_ms": 20}, "warmup": false}
+{"metrics": {"itl_ms": [4, 5], "ttft_ms": 25}, "warmup": false}

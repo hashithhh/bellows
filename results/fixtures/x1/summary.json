@@ -1,0 +1,71 @@
+{
+  "command_line": [
+    "python",
+    "scripts/test_measurement.py",
+    "--write-fixture"
+  ],
+  "concurrency": 1,
+  "cuda": "fixture",
+  "dtype": "fp32",
+  "environment_end": {
+    "ac_online": true,
+    "clocks_mhz": {
+      "graphics": 210,
+      "memory": 405,
+      "sm": 210
+    },
+    "driver_version": "595.99.02",
+    "gpu_name": "Fixture GPU",
+    "other_gpu_processes": [],
+    "power_limit_w": 60.0,
+    "temperature_c": 39
+  },
+  "environment_start": {
+    "ac_online": true,
+    "clocks_mhz": {
+      "graphics": 210,
+      "memory": 405,
+      "sm": 210
+    },
+    "driver_version": "595.99.02",
+    "gpu_name": "Fixture GPU",
+    "other_gpu_processes": [],
+    "power_limit_w": 60.0,
+    "temperature_c": 39
+  },
+  "expected_power_limit_w": 60,
+  "fixture": true,
+  "git_dirty": false,
+  "git_sha": "0000000000000000000000000000000000000000",
+  "invalid_reasons": [
+    "synthetic fixture, never a counted measurement"
+  ],
+  "metrics": {
+    "itl_ms": {
+      "p50": 3,
+      "p95": 5,
+      "sample_count": 4
+    },
+    "ttft_ms": {
+      "p50": 20,
+      "p95": 25,
+      "sample_count": 2
+    }
+  },
+  "model_id": "fixture/synthetic",
+  "model_revision": "0000000000000000000000000000000000000000",
+  "n": 2,
+  "output_tokens": 3,
+  "preregistration_file": null,
+  "preregistration_sha": "0000000000000000000000000000000000000000",
+  "prompt_tokens": 128,
+  "python": "3.12.16",
+  "pytorch": "fixture",
+  "raw_samples": "samples.jsonl",
+  "timestamp_utc": "2000-01-01T00:00:00.000000+00:00",
+  "valid": false,
+  "warmup": 1,
+  "workload_command_line": [
+    "fixture"
+  ]
+}
