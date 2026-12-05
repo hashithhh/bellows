@@ -30,3 +30,7 @@ jobs:
           uv run --no-sync python -m pytest -q -rs
       - name: Mutation runner fixture
         run: uv run --no-sync bash scripts/run_mutants.sh --fixture
+      - name: CPU profiler fixture
+        run: |
+          trace_dir=$(mktemp -d)
+          uv run --no-sync python scripts/DRAFT-profile-toy.py "$trace_dir/toy.json"
