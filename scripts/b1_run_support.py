@@ -13,14 +13,14 @@ import sys
 
 
 BATCH_SIZES = (1, 4, 16)
+SYSTEM_ENVIRONMENT = {"PATH": os.defpath, "LC_ALL": "C.UTF-8"}
 
 
 def party_environment(repo, cuda_visible_devices):
     """Start with an explicit environment, including the registered device selection."""
     repo = Path(repo).resolve()
     return {
-        "PATH": os.defpath,
-        "LC_ALL": "C.UTF-8",
+        **SYSTEM_ENVIRONMENT,
         "CUDA_VISIBLE_DEVICES": cuda_visible_devices,
         "PYTHONNOUSERSITE": "1",
         "PYTHONPATH": os.pathsep.join(str(path) for path in (repo, repo / "src", repo / "tests/b1")),
@@ -28,7 +28,7 @@ def party_environment(repo, cuda_visible_devices):
 
 
 def launch_party(repo, entry_point, arguments, *, evidence, backend, dtype, cuda_visible_devices):
-    """Launch a fresh party. The caller owns readiness, termination, and waiting for exit."""
+    """Launch a fresh party. The caller owns its lifecycle and the measurement lock."""
     command = [
         sys.executable, "-m", "scripts.b1_run_support", str(Path(evidence).resolve()),
         backend, dtype, entry_point, *arguments,
@@ -154,8 +154,11 @@ def load_registered_calibration(repo, path, commit, epsilon):
     repo = Path(repo).resolve()
     path = (repo / path).resolve()
     relative = path.relative_to(repo).as_posix()
-    subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=repo, check=True)
-    data = subprocess.check_output(["git", "show", f"{commit}:{relative}"], cwd=repo)
+    git_environment = SYSTEM_ENVIRONMENT | {"GIT_NO_REPLACE_OBJECTS": "1"}
+    subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=repo, env=git_environment, check=True,
+    )
+    data = subprocess.check_output(["git", "show", f"{commit}:{relative}"], cwd=repo, env=git_environment)
     loaded = harness.load_calibration(path)
     if loaded["sha256"] != hashlib.sha256(data).hexdigest():
         raise ValueError("calibration result differs from its registered Git blob")

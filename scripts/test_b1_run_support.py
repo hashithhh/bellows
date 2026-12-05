@@ -77,7 +77,7 @@ def test_calibration_result_preserves_invalid_attempts(
         }
 
 
-def test_calibration_loader_rejects_any_other_worktree_bytes(tmp_path, harness_contract):
+def test_calibration_loader_rejects_any_other_worktree_bytes(tmp_path, harness_contract, monkeypatch):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True)
 
@@ -87,6 +87,7 @@ def test_calibration_loader_rejects_any_other_worktree_bytes(tmp_path, harness_c
     git("add", path.name)
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture")
     sha = git("rev-parse", "HEAD").strip()
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-the-result-repository"))
     loaded = support.load_registered_calibration(tmp_path, path, sha, 0.26)
     assert loaded["record"]["epsilon"] == 0.26
     with pytest.raises(ValueError, match="epsilon mismatch"):
