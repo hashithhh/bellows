@@ -60,9 +60,16 @@ def eos(lively_cases):
 def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
     n = len(lively_cases[0][1])
     eos_prompt, eos_id = eos
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
     r_score = harness.reference_judge(reference, model)
     o_score = harness.logits_judge(harness.oracle_last_logits(oracle_model))
-    with serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id}) as (base, _):
+    # B1.md §5 (D7): one process holds E (engine thread), R and O here, and the SDPA flags are
+    # process-wide, so one `math`-only setting and one read-back after the run cover all three.
+    with (
+        sdpa_kernel(SDPBackend.MATH),
+        serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id}) as (base, _),
+    ):
         result = harness.run_b1(
             prompts,
             base_url=base,
@@ -73,9 +80,14 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
             r_score=r_score,
             o_score=o_score,
             r_greedy=lambda ids: reference.greedy(model, ids, n),
-            settings={"E, R and O (one process)": harness.precision_settings()},
-            timeout=10,  # 7 prompts x 10 s stays well under the mutant runner's 300 s
+            settings=None,  # read back after the run, below
+            timeout=5,  # per read; with the deadline, 7 prompts x 2 streams stay under the
+            deadline=10,  # mutant runner's 300 s even if every stream hangs or runs on
         )
+        readback = harness.precision_settings()
+    result["summary"] = harness.summarize(
+        result["prompts"], settings={party: readback for party in harness.PARTIES}
+    )
     s = result["summary"]
     assert s["verdict"] == "pass", s["failures"] + s["invalid"]
     for c in harness.COMPARISONS:

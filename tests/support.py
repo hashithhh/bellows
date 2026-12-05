@@ -4,7 +4,7 @@ import json
 import socket
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 import pytest
@@ -88,22 +88,28 @@ def serving(engine_mod, server_mod, model, codec, *, max_len=64, eos_ids=()):
     """
     import uvicorn
 
-    eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
-    eng.start()
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(server_mod.create_app(eng, codec), log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 15
-    while not server.started:
-        assert time.monotonic() < deadline, "server did not start"
-        time.sleep(0.02)
-    try:
+    # Each cleanup is registered as soon as its resource exists, so a failure before the yield
+    # (bind, app creation, a server that never starts) still stops the engine thread.
+    with ExitStack() as cleanup:
+        eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
+        eng.start()
+        cleanup.callback(eng.stop)
+        sock = cleanup.enter_context(socket.socket())
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        app = server_mod.create_app(eng, codec)
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+
+        def stop_server():
+            server.should_exit = True
+            thread.join(15)
+
+        cleanup.callback(stop_server)
+        deadline = time.monotonic() + 15
+        while not server.started:
+            assert thread.is_alive(), "server thread exited before it started"
+            assert time.monotonic() < deadline, "server did not start"
+            time.sleep(0.02)
         yield f"http://127.0.0.1:{port}", eng
-    finally:
-        server.should_exit = True
-        thread.join(15)
-        eng.stop()
-        sock.close()
