@@ -122,9 +122,9 @@ def test_read_events_accepts_the_contract():
     [
         events(3, 8),  # id == vocab size
         events(3, -1),
-        ['data: {"token_id": true, "text": ""}', *events()],
-        ['data: {"token_id": 2.0, "text": ""}', *events()],
-        ['data: {"token_id": "2", "text": ""}', *events()],
+        ['data: {"token_id": true, "text": ""}', *events(final={"num_tokens": 1})],
+        ['data: {"token_id": 2.0, "text": ""}', *events(final={"num_tokens": 1})],
+        ['data: {"token_id": "2", "text": ""}', *events(final={"num_tokens": 1})],
         events(3, 4)[:-2],  # no final event
         [*events(3), 'data: {"token_id": 4, "text": ""}'],  # event after the final event
         ["data: not json", *events()],
@@ -241,7 +241,9 @@ def test_run_b1_end_to_end_over_http():
     # The whole path (two streams per prompt, the length, EOS and prompt-id checks, three
     # comparisons) against a canned SSE server and synthetic judges.
     pytest.importorskip("httpx")
-    judge = table_judge({}, default=1)  # every judge always says 1
+    judge = table_judge({}, default=1)  # says 1 at every prefix
+    # A judge that agrees with a wrong engine at prefix [0, 1, 1]: only O can catch that step.
+    shares_the_bug = table_judge({(0, 1, 1): onehot(2)}, default=1)
     stream_ids = {"true": [1, 1, 1, 1], "false": [1, 1, 1, 1]}
 
     class Handler(BaseHTTPRequestHandler):
@@ -262,20 +264,23 @@ def test_run_b1_end_to_end_over_http():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            run = lambda: harness.run_b1(  # noqa: E731
+            run = lambda r_score=judge: harness.run_b1(  # noqa: E731
                 [("p0", "x")],
                 base_url=f"http://127.0.0.1:{server.server_port}",
                 encode=lambda text: [0],
                 vocab_size=V,
                 eos_ids={7},
                 max_new_tokens=4,
-                r_score=judge,
+                r_score=r_score,
                 o_score=judge,
                 r_greedy=lambda ids: [1, 1, 1, 1],
             )
             good = run()
             stream_ids["true"] = [1, 1, 2, 1]  # a wrong token at step 2
             bad = run()
+            stream_ids["false"] = [1, 1, 2, 1]
+            shared = run(shares_the_bug)
+            stream_ids["false"] = [1, 1, 1, 1]
             stream_ids["true"] = [1, 1, 1]  # one token short
             short = run()
         finally:
@@ -284,6 +289,9 @@ def test_run_b1_end_to_end_over_http():
     assert good["summary"]["comparisons"]["e_by_r"]["steps"] == 4
     assert bad["summary"]["verdict"] == "fail"
     assert bad["summary"]["comparisons"]["e_by_o"]["divergent_steps"] == 1
+    assert shared["summary"]["verdict"] == "fail"
+    assert shared["summary"]["comparisons"]["e_by_r"]["divergent_steps"] == 0
+    assert shared["summary"]["comparisons"]["e_by_o"]["divergent_steps"] == 1
     assert short["summary"]["verdict"] == "fail"
     assert any("streamed 3 tokens" in f for f in short["summary"]["failures"])
     json.dumps(good)
