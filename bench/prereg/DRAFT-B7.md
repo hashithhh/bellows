@@ -6,7 +6,7 @@ Confirm at sign-off that B7 records an independent replication on Qwen before
 the Crucible adapter exists.
 
 Run the exact workloads, settings, warm-ups, five paired repetitions, clocks,
-and validity rules in [B2](DRAFT-B2.md) and [B3](DRAFT-B3.md). Register the
+and validity rules in [B2](DRAFT-B2.md) and [B3](B3.md). Register the
 same Qwen revision and BF16 dtype. Pin the Phase 4 source commit, and run
 with fresh server processes and separate run IDs and raw records. If a Phase
 4 runtime cannot exercise the exact padded and paged capacity paths, stop
