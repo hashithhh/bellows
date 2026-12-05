@@ -1,0 +1,22 @@
+diff --git a/src/bellows/engine.py b/src/bellows/engine.py
+index 8c22272..762c7e3 100644
+--- a/src/bellows/engine.py
++++ b/src/bellows/engine.py
+@@ -125,7 +125,7 @@ class Engine:
+             # Phase 1: a fresh cache per request, sized for this request only (E6).
+             cache = self.model.new_cache(len(request.prompt_ids) + request.max_new_tokens)
+             next_input = request.prompt_ids
+-            for n in range(1, request.max_new_tokens + 1):
++            for n in range(1, request.max_new_tokens + 2):
+                 if self._stopping.is_set():
+                     self._finish(request, "cancelled", None, t_first)
+                     return
+@@ -139,7 +139,7 @@ class Engine:
+                 if token in self.eos_ids and not request.ignore_eos:
+                     self._finish(request, "eos", None, t_first)
+                     return
+-                if n == request.max_new_tokens:
++                if n == request.max_new_tokens + 1:
+                     break
+                 next_input = [token]
+             self._finish(request, "length", None, t_first)

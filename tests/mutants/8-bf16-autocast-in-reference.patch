@@ -1,0 +1,14 @@
+diff --git a/src/bellows/reference.py b/src/bellows/reference.py
+index e649f08..0469de7 100644
+--- a/src/bellows/reference.py
++++ b/src/bellows/reference.py
+@@ -38,7 +38,8 @@ def device_of(model) -> torch.device:
+ 
+ def last_logits(model, ids: Sequence[int]) -> torch.Tensor:
+     """The last-position logit row for exactly `ids`, from a call with no cache."""
+-    return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1]
++    with torch.autocast(device_of(model).type, dtype=torch.bfloat16):
++        return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1].float()
+ 
+ 
+ def check_prompt(prompt_ids: Sequence[int]) -> list[int]:

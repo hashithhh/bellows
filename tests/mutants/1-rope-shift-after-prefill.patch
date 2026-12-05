@@ -1,0 +1,13 @@
+diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
+index 633e831..69ecba8 100644
+--- a/src/bellows/model/qwen3.py
++++ b/src/bellows/model/qwen3.py
+@@ -248,7 +248,7 @@ class Qwen3(torch.nn.Module):
+         if cache is not None and start + t > cache.max_len:
+             raise ValueError(f"cache holds {start} of {cache.max_len} tokens; {t} more do not fit")
+ 
+-        positions = torch.arange(start, start + t, device=self.device, dtype=torch.float)
++        positions = torch.arange(start + (start > 0), start + (start > 0) + t, device=self.device, dtype=torch.float)
+         angles = positions[:, None] * self.inv_freq[None, :]
+         angles = torch.cat((angles, angles), dim=-1)
+         cos, sin = angles.cos().to(self.dtype)[None], angles.sin().to(self.dtype)[None]
