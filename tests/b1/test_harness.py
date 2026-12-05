@@ -4,6 +4,7 @@ They need no owner module, so they run before any engine exists. Each one pins a
 docs/prereg/B1.md to a case the harness must get right, including the counterexample from review of the B1 draft.
 """
 
+import base64
 import json
 import math
 import threading
@@ -19,15 +20,40 @@ V = 8  # vocabulary of the synthetic judges
 
 
 def readback(sdp="math", **changes):
-    """A party's arithmetic-policy read-back (B1.md §5, D7) with one SDPA backend enabled."""
+    """A party's arithmetic-policy read-back (B1.md §5, D7) with one SDPA backend enabled, and
+    an empty environment record (no TORCH_/CUBLAS/... variable at launch)."""
     s = dict(harness.PINNED)
     s["sdp_enabled"] = {name: name == sdp for name in harness.SDP_BACKENDS}
     s["cudnn_allow_tf32"] = True
     s["deterministic_algorithms"] = False
+    s["environment"] = {}
     return s | changes
 
 
+def without(settings, key):
+    return {k: v for k, v in settings.items() if k != key}
+
+
 FP32 = {party: readback() for party in harness.PARTIES}  # strict tier: math everywhere
+
+CALIBRATION_N = 16 * 128 * 4 * 3 * 2  # B1.md §6 item 10: 49,152 δ values in one attempt
+EPS = 0.096  # B1.md §6 item 4: max δ 0.0951 rounded strictly up to 2 significant figures
+
+
+def calibration(epsilon=EPS, max_delta=0.0951, **changes):
+    """A loaded calibration result (B1.md §6 item 11) for a valid attempt, `changes` applied to
+    the record. "bf16" is the process that ran the bf16 candidates; every other process is fp32."""
+    record = {
+        "valid": True,
+        "invalid": [],
+        "delta": {"n": CALIBRATION_N, "max": max_delta},
+        "epsilon": epsilon,
+        "settings": {"bf16": readback("mem_efficient"), "fp32": readback()},
+    }
+    return {"file": "results/b1-calibration.json", "sha256": "ab" * 32, "record": record | changes}
+
+
+BF16 = FP32 | {"E": readback("mem_efficient")}
 
 
 def table_judge(table, default=0):
@@ -107,7 +133,7 @@ def test_review_counterexample_needs_e_judged_by_o():
     oracle = table_judge({(0,): near_tie, (0, 0): onehot(0), (0, 1): onehot(0)})
     reference = table_judge({(0,): near_tie, (0, 0): onehot(0), (0, 1): onehot(1)})  # the bug
     e_tokens, r_tokens = [1, 1], [0, 0]
-    eps = 0.02
+    eps = 0.02  # a calibrated max δ of 0.0195 rounds strictly up to 0.020
     records = [
         {
             "prompt": "p",
@@ -118,9 +144,9 @@ def test_review_counterexample_needs_e_judged_by_o():
             "r_by_o": harness.compare(oracle([0], r_tokens), None, r_tokens),
         }
     ]
-    bf16 = FP32 | {"E": readback("mem_efficient")}
-    s = harness.summarize(records, eps, bf16, calibration=readback("mem_efficient"))
-    assert s["verdict"] == "fail"
+    cal = calibration(epsilon=eps, max_delta=0.0195)
+    s = harness.summarize(records, eps, BF16, calibration=cal)
+    assert s["verdict"] == "fail", s["invalid"]
     assert s["comparisons"]["e_by_r"]["divergent_steps"] == 0
     assert s["comparisons"]["r_by_o"]["divergent_steps"] == 0
     assert s["comparisons"]["e_by_o"]["divergent_steps"] == 1
@@ -188,6 +214,11 @@ NO_TIMING = {k: v for k, v in final_event(1).items() if k != "timing"}
         (events(3, final={"error": 5}), "error"),
         (events(3, final={"timing": {"t_submit": 0.0}}), "timing"),
         (events(3, final={"timing": {"t_submit": "0", "t_first_token": 1, "t_done": 2}}), "timing"),
+        # Review pass 3, finding 4: an unhashable reason raised TypeError, not Malformed.
+        (events(3, final={"reason": []}), "reason"),
+        (events(3, final={"reason": {}}), "reason"),
+        (events(3, final={"reason": 5}), "reason"),
+        (["data: " + "[" * 100_000, ""], "not JSON"),  # RecursionError, not ValueError
     ],
     ids=[
         "id==vocab",
@@ -214,6 +245,10 @@ NO_TIMING = {k: v for k, v in final_event(1).items() if k != "timing"}
         "final-bad-error",
         "final-timing-keys",
         "final-timing-type",
+        "final-reason-list",
+        "final-reason-object",
+        "final-reason-int",
+        "deep-nesting",
     ],
 )
 def test_read_events_rejects_malformed_streams(lines, reason):
@@ -311,6 +346,10 @@ def incomplete(comparison, how):
         (incomplete("r_by_o", "short"), "invalid"),
         (incomplete("e_by_o", "unchecked"), "invalid"),
         (clean_record() | {"r_problems": ["R's own continuation has 2 tokens"]}, "fail"),
+        # Review pass 3, finding 3: R's ids are malformed, so R by O is not scored; that may
+        # only happen when R's problem already fails the prompt.
+        (clean_record() | {"r_problems": ["R's token 0 is True"], "r_by_o": None}, "fail"),
+        (clean_record() | {"r_by_o": None}, "invalid"),
     ],
     ids=[
         "clean",
@@ -326,6 +365,8 @@ def incomplete(comparison, how):
         "O-short-scores-R",
         "completeness-unchecked",
         "R-short-continuation",
+        "R-bad-ids-not-scored",
+        "comparison-missing",
     ],
 )
 def test_summary_verdicts(rec, verdict):
@@ -385,6 +426,19 @@ def test_epsilon_must_be_finite_and_not_negative(eps):
         FP32 | {"E": readback() | {"sdp_enabled": {n: True for n in harness.SDP_BACKENDS}}},
         FP32 | {"E": readback("mem_efficient")},  # strict tier: E is fp32, so math only
         FP32 | {"O": readback("flash")},
+        # Review pass 3, finding 1: the recorded-only fields are evidence too.
+        FP32 | {"E": without(readback(), "cudnn_allow_tf32")},
+        FP32 | {"O": without(readback(), "deterministic_algorithms")},
+        FP32 | {"R": readback(cudnn_allow_tf32=1)},
+        # Review pass 3 on cc/1.0, finding 1: the environment at launch (B1.md §5, D7).
+        FP32 | {"E": without(readback(), "environment")},
+        FP32 | {"E": readback(environment=[])},
+        FP32 | {"E": readback(environment={"TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1"})},
+        FP32 | {"R": readback(environment={"NVIDIA_TF32_OVERRIDE": "0"})},
+        FP32 | {"O": readback(environment={"CUBLAS_WORKSPACE_CONFIG": ":4096:8"})},
+        FP32 | {"E": readback(environment={"PYTORCH_ALLOC_CONF": "expandable_segments:True"})},
+        FP32 | {"E": readback(environment={"CUDA_LAUNCH_BLOCKING": "1"})},
+        FP32 | {"E": readback(environment={"TORCH_CUDNN_V8_API_DISABLED": "1"})},
     ],
     ids=[
         "no-evidence",
@@ -400,6 +454,17 @@ def test_epsilon_must_be_finite_and_not_negative(eps):
         "all-backends-on",
         "fp32-not-math",
         "oracle-not-math",
+        "cudnn-tf32-missing",
+        "deterministic-missing",
+        "cudnn-tf32-int",
+        "environment-missing",
+        "environment-not-a-record",
+        "tf32-cublas-override",
+        "nvidia-tf32-override",
+        "cublas-workspace",
+        "pytorch-alloc-conf",
+        "cuda-launch-blocking",
+        "cudnn-v8-disabled",
     ],
 )
 def test_arithmetic_policy_evidence_is_required(settings):
@@ -409,32 +474,169 @@ def test_arithmetic_policy_evidence_is_required(settings):
     assert s["verdict"] == "invalid" and s["invalid"], s
 
 
-def test_bf16_tier_needs_the_calibration_runs_policy():
-    bf16 = FP32 | {"E": readback("mem_efficient")}
-    rec = clean_record(eps=0.1)
-    ok = harness.summarize([rec], 0.1, bf16, calibration=readback("mem_efficient"))
-    assert ok["verdict"] == "pass", ok["invalid"]
-    for calibration in (None, readback("flash"), readback("mem_efficient", allow_tf32=True)):
-        s = harness.summarize([rec], 0.1, bf16, calibration=calibration)
-        assert s["verdict"] == "invalid", calibration
-    # A bf16 E may use any one backend, but only one, even if calibration matched it.
-    two = readback() | {
-        "sdp_enabled": {n: n in ("flash", "mem_efficient") for n in harness.SDP_BACKENDS}
+def test_cuda_visible_devices_is_the_one_allowed_variable():
+    visible = {p: readback(environment={"CUDA_VISIBLE_DEVICES": "0"}) for p in harness.PARTIES}
+    assert harness.summarize([clean_record()], settings=visible)["verdict"] == "pass"
+
+
+def test_arithmetic_environment_records_only_the_pinned_prefixes():
+    environ = {
+        "PATH": "/usr/bin",
+        "HF_HOME": "/hf",
+        "TORCHINDUCTOR_CACHE_DIR": "/tmp/x",  # not TORCH_: inductor is not used
+        "TORCH_ALLOW_TF32_CUBLAS_OVERRIDE": "1",
+        "PYTORCH_ALLOC_CONF": "x",
+        "CUDA_VISIBLE_DEVICES": "0",
+        "CUBLASLT_WORKSPACE_SIZE": "1024",
+        "CUDNN_ERRATA_JSON_FILE": "/e.json",
+        "NVIDIA_TF32_OVERRIDE": "0",
     }
-    s = harness.summarize([rec], 0.1, FP32 | {"E": two}, calibration=two)
+    assert harness.arithmetic_environment(environ) == {
+        k: v for k, v in environ.items() if k not in ("PATH", "HF_HOME", "TORCHINDUCTOR_CACHE_DIR")
+    }
+
+
+TWO_BACKENDS = readback() | {
+    "sdp_enabled": {n: n in ("flash", "mem_efficient") for n in harness.SDP_BACKENDS}
+}
+
+
+def test_review_probe_a_free_standing_epsilon_cannot_pass():
+    # Review pass 3, finding 1: both judges put token 0 ten above E's token 1. ε = 11 with a
+    # matching settings dictionary passed, with one allowed divergence.
+    steps = table_judge({(0,): onehot(0, 10.0)})([0], [1])
+    rec = clean_record(steps=1, eps=11) | {
+        "e_by_r": harness.compare(steps, 11, [1]),
+        "e_by_o": harness.compare(steps, 11, [1]),
+    }
+    s = harness.summarize([rec], 11, BF16, calibration=readback("mem_efficient"))
+    assert s["verdict"] == "invalid", s  # a read-back is not a calibration record
+    s = harness.summarize([rec], 11, BF16, calibration=calibration())  # the record says 0.096
+    assert s["verdict"] == "invalid" and any("0.096" in x for x in s["invalid"]), s
+
+
+@pytest.mark.parametrize(
+    "cal,eps",
+    [
+        (None, EPS),
+        (calibration(valid=False), EPS),
+        (calibration(valid="true"), EPS),
+        (calibration(invalid=["run 2: out of memory at batch 16"]), EPS),
+        (calibration(delta={"n": CALIBRATION_N - 1, "max": 0.0951}), EPS),
+        (calibration(delta={"n": CALIBRATION_N, "max": math.nan}), EPS),
+        (calibration(delta={"n": CALIBRATION_N, "max": -0.0951}), EPS),
+        (calibration(delta={"n": CALIBRATION_N}), EPS),
+        (calibration(epsilon=0.1), 0.1),  # agrees with the run, not with the rounding rule
+        (calibration(), 0.1),  # the run's ε is not the record's
+        (calibration(settings={"bf16": readback("mem_efficient")}), EPS),  # no fp32 process
+        (calibration(settings={"fp32": readback()}), EPS),  # no bf16 process
+        (calibration(settings={"bf16": TWO_BACKENDS, "fp32": readback()}), EPS),
+        (calibration(settings={"bf16": readback("mem_efficient"), "o": readback("flash")}), EPS),
+        (calibration(settings={"bf16": readback("flash"), "fp32": readback()}), EPS),  # E differs
+        (
+            calibration(
+                settings={
+                    "bf16": readback("mem_efficient", environment={"NVIDIA_TF32_OVERRIDE": "0"}),
+                    "fp32": readback(),
+                }
+            ),
+            EPS,
+        ),
+        (
+            calibration(
+                settings={
+                    "bf16": without(readback("mem_efficient"), "deterministic_algorithms"),
+                    "fp32": readback(),
+                }
+            ),
+            EPS,
+        ),
+        (calibration() | {"sha256": None}, EPS),
+        (calibration() | {"sha256": "not-a-digest"}, EPS),
+        (calibration()["record"], EPS),  # the record without its file and sha256
+    ],
+    ids=[
+        "none",
+        "attempt-invalid",
+        "valid-not-bool",
+        "invalid-reasons",
+        "delta-count",
+        "delta-max-nan",
+        "delta-max-negative",
+        "delta-max-missing",
+        "eps-not-the-rounding",
+        "eps-not-the-records",
+        "no-fp32-process",
+        "no-bf16-process",
+        "bf16-two-backends",
+        "fp32-process-not-math",
+        "e-differs-from-bf16-process",
+        "bf16-process-environment",
+        "bf16-process-recorded-only-missing",
+        "sha256-missing",
+        "sha256-malformed",
+        "not-loaded",
+    ],
+)
+def test_bf16_tier_needs_a_valid_calibration_record(cal, eps):
+    rec = clean_record(eps=eps)
+    ok = harness.summarize([clean_record(eps=EPS)], EPS, BF16, calibration=calibration())
+    assert ok["verdict"] == "pass", ok["invalid"]
+    s = harness.summarize([rec], eps, BF16, calibration=cal)
+    assert s["verdict"] == "invalid" and s["invalid"], s
+
+
+def test_bf16_party_rules_still_hold_with_a_valid_record():
+    rec = clean_record(eps=EPS)
+    two = calibration(settings={"bf16": TWO_BACKENDS, "fp32": readback()})
+    s = harness.summarize([rec], EPS, FP32 | {"E": TWO_BACKENDS}, calibration=two)
     assert s["verdict"] == "invalid" and any("exactly one" in x for x in s["invalid"])
-    s = harness.summarize(
-        [rec], 0.1, bf16 | {"R": readback("mem_efficient")}, readback("mem_efficient")
-    )
+    s = harness.summarize([rec], EPS, BF16 | {"R": readback("mem_efficient")}, calibration())
     assert s["verdict"] == "invalid"  # R is fp32 in every tier
 
 
-@pytest.mark.parametrize("compared,summarized", [(None, 0.1), (0.1, None), (0.2, 0.1)])
+@pytest.mark.parametrize(
+    "max_delta,eps",
+    [
+        (0.25, 0.26),  # already 2 s.f.: one step up, so the calibration case stays < ε
+        (0.2512, 0.26),
+        (0.0951, 0.096),
+        (0.0195, 0.02),
+        (9.95, 10.0),  # the double 9.95 is just below 9.95
+        (1.0, 1.1),
+        (123.0, 130.0),
+        (0.0, 0.0),  # max δ = 0 gives ε = 0: token identity
+    ],
+)
+def test_epsilon_from_max_rounds_strictly_up(max_delta, eps):
+    assert harness.epsilon_from_max(max_delta) == eps
+    assert max_delta < eps or max_delta == eps == 0.0
+
+
+def test_the_summary_keeps_the_evidence():
+    s = harness.summarize([clean_record(eps=EPS)], EPS, BF16, calibration=calibration())
+    assert s["verdict"] == "pass", s["invalid"]
+    assert s["settings"]["E"]["deterministic_algorithms"] is False
+    assert s["settings"]["E"]["environment"] == {}
+    kept = s["calibration"]
+    assert kept["sha256"] == "ab" * 32 and kept["file"] == "results/b1-calibration.json"
+    assert kept["epsilon"] == EPS and kept["delta"] == {"n": CALIBRATION_N, "max": 0.0951}
+    assert kept["settings"]["bf16"]["sdp_enabled"]["mem_efficient"] is True
+    json.dumps(s)
+
+
+def test_load_calibration_hashes_the_file(tmp_path):
+    path = tmp_path / "calibration.json"
+    path.write_bytes(json.dumps(calibration()["record"]).encode())
+    loaded = harness.load_calibration(path)
+    assert loaded["record"] == calibration()["record"] and loaded["file"] == str(path)
+    assert loaded["sha256"] == __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("compared,summarized", [(None, EPS), (EPS, None), (0.2, EPS)])
 def test_a_comparison_from_another_tier_is_invalid(compared, summarized):
-    settings = FP32 if summarized is None else FP32 | {"E": readback("mem_efficient")}
-    s = harness.summarize(
-        [clean_record(eps=compared)], summarized, settings, readback("mem_efficient")
-    )
+    settings = FP32 if summarized is None else BF16
+    s = harness.summarize([clean_record(eps=compared)], summarized, settings, calibration())
     assert s["verdict"] == "invalid" and any("was compared with" in x for x in s["invalid"])
 
 
@@ -443,9 +645,9 @@ def test_precision_settings_reads_torchs_flags():
     from torch.nn.attention import SDPBackend, sdpa_kernel
 
     with sdpa_kernel(SDPBackend.MATH):
-        assert harness.policy_problems(harness.precision_settings(), fp32=True) == []
+        assert harness.policy_problems(harness.precision_settings({}), fp32=True) == []
     with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
-        flash = harness.precision_settings()
+        flash = harness.precision_settings({})
     assert any("math backend" in x for x in harness.policy_problems(flash, fp32=True))
     assert torch.backends.cuda.math_sdp_enabled()  # the context restored the flags
 
@@ -465,6 +667,37 @@ def test_reference_judge_sees_a_nonfinite_value_outside_the_top_k():
     assert r["nonfinite_steps"] == [1]
     rec = clean_record() | {"e_by_r": r}
     assert harness.summarize([rec], settings=FP32)["verdict"] == "fail"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("token", True),  # True == 1: coercing it hid a wrong type
+        ("token", 1.0),
+        ("token", "1"),
+        ("top_ids", [True]),
+        ("top_ids", [1.0]),
+        ("top_ids", []),
+        ("top_logits", ["1.0"]),
+        ("top_logits", [1.0, 0.5]),  # one more logit than ids
+        ("token_logit", "1.0"),
+        ("token_logit", None),
+    ],
+)
+def test_reference_judge_rejects_malformed_scores(field, value):
+    # Review pass 3, finding 3: the adapter coerced R's ids, so True passed for 1.
+    def score(model, prompt_ids, continuation, top_k=5):
+        good = dict(token=1, token_logit=1.0, top_ids=[1], top_logits=[1.0], all_finite=True)
+        return [SimpleNamespace(**(good | {field: value})) for _ in continuation]
+
+    judge = harness.reference_judge(SimpleNamespace(score=score), model=None)
+    r = harness.compare(judge([0], [1]), None, [1])
+    assert r["incomplete"] and "malformed" in r["incomplete"], r
+    assert harness.summarize([clean_record() | {"e_by_r": r}], settings=FP32)["verdict"] == "fail"
+    o = harness.compare(judge([0], [1]), None, [1])  # the same scores from the oracle: invalid
+    assert harness.summarize([clean_record() | {"e_by_o": o}], settings=FP32)["verdict"] == (
+        "invalid"
+    )
 
 
 def test_eos_coverage_is_reported():
@@ -576,6 +809,146 @@ def test_stream_stops_a_runaway_engine_by_count():
     assert "more than max_new_tokens=4" in caught.value.reason
 
 
+def wire(lines):
+    """The bytes `write_lines` puts on the wire for `lines`."""
+    return ("\n".join(lines) + "\n").encode()
+
+
+def timed_read(base, **kwargs):
+    """read_one, expected to fail: (the Malformed, seconds taken). Timed inside the server's
+    context, whose exit waits for the handler to finish."""
+    start = time.monotonic()
+    with pytest.raises(harness.Malformed) as caught:
+        read_one(base, **kwargs)
+    return caught.value, time.monotonic() - start
+
+
+def test_stream_deadline_covers_a_late_close():
+    # Review pass 3, finding 2: every event arrived at once and EOF came after the deadline.
+    # The deadline was checked only between parsed lines, so the read returned after it.
+    def respond(handler, body):
+        sse_head(handler)
+        write_lines(handler, events(1, 1, 1, 1))
+        time.sleep(1.5)  # then the handler returns and the connection closes
+
+    with canned_server(respond) as base:
+        error, took = timed_read(base, timeout=5, deadline=0.3)
+    assert "deadline" in error.reason and took < 1.2, (error.reason, took)
+    assert error.wire == wire(events(1, 1, 1, 1))  # every byte received is kept
+
+
+def test_stream_deadline_bounds_a_drip_without_a_line_end():
+    # Review pass 3, finding 2: bytes that never finish a line kept the per-read timeout from
+    # firing, and no line ever reached the deadline check.
+    def respond(handler, body):
+        sse_head(handler)
+        try:
+            for _ in range(100):  # one byte every 50 ms for ~5 s
+                handler.wfile.write(b"d")
+                handler.wfile.flush()
+                time.sleep(0.05)
+        except OSError:
+            pass  # the client hung up, as it should
+
+    with canned_server(respond) as base:
+        error, took = timed_read(base, timeout=5, deadline=0.5)
+    assert "deadline" in error.reason and took < 2, (error.reason, took)
+    assert error.wire.startswith(b"ddd")
+
+
+def test_stream_keeps_the_bytes_of_a_partial_line():
+    # Review pass 3, finding 4: decoded lines dropped the bytes of a line not yet ended.
+    sent = b'data: {"token_id": 1, "text": ""}\n\ndata: {"tok'
+
+    def respond(handler, body):
+        sse_head(handler)
+        handler.wfile.write(sent)
+        handler.wfile.flush()
+        time.sleep(2)
+
+    with canned_server(respond) as base:
+        error, _ = timed_read(base, timeout=0.5)
+    assert error.reason.startswith("connection: ReadTimeout")
+    assert error.wire == sent
+    assert error.raw == ['data: {"token_id": 1, "text": ""}', ""]
+
+
+def test_stream_rejects_a_line_that_is_not_utf8():
+    def respond(handler, body):
+        sse_head(handler)
+        handler.wfile.write(b"data: \xff\n\n")
+
+    with canned_server(respond) as base:
+        error, _ = timed_read(base, timeout=5)
+    assert "UTF-8" in error.reason and error.wire == b"data: \xff\n\n"
+
+
+def test_stream_rejects_an_unterminated_last_line():
+    # Bytes after the final event that never end a line: the reader must not drop them.
+    sent = wire(events(1, 2, 3, 4)) + b'data: {"token_id": 1'
+
+    def respond(handler, body):
+        sse_head(handler)
+        handler.wfile.write(sent)
+
+    with canned_server(respond) as base:
+        error, _ = timed_read(base, timeout=5, deadline=5)
+    assert "ended inside a line" in error.reason and error.wire == sent
+
+
+def test_stream_bounds_the_body_size():
+    # Comment lines are not token events, so the count bound cannot stop them.
+    def respond(handler, body):
+        sse_head(handler)
+        keep_writing(handler, ": keep-alive", limit=10_000)
+
+    with canned_server(respond) as base:
+        error, _ = timed_read(base, timeout=5, deadline=30, max_bytes=1000)
+    assert "passed 1000 bytes" in error.reason and len(error.wire) > 1000
+
+
+@pytest.mark.parametrize("ending", ["\r\n", "\r"])
+def test_stream_accepts_every_sse_line_ending(ending):
+    def respond(handler, body):
+        sse_head(handler)
+        handler.wfile.write(ending.join(events(1, 2, 3, 4)).encode() + ending.encode())
+
+    with canned_server(respond) as base:
+        ids, final = read_one(base, timeout=5, deadline=5)
+    assert ids == [1, 2, 3, 4] and final["reason"] == "length"
+
+
+def test_run_b1_records_a_malformed_final_event_with_its_bytes():
+    # Review pass 3, finding 4: "reason": [] raised TypeError out of run_b1.
+    lines = events(1, 1, 1, 1, final={"reason": []})
+    judge = table_judge({}, default=1)
+
+    def respond(handler, body):
+        sse_head(handler)
+        write_lines(handler, lines)
+
+    with canned_server(respond) as base:
+        result = harness.run_b1(
+            [("p0", "x")],
+            base_url=base,
+            encode=lambda text: [0],
+            vocab_size=V,
+            eos_ids={7},
+            max_new_tokens=4,
+            r_score=judge,
+            o_score=judge,
+            r_greedy=lambda ids: [1, 1, 1, 1],
+            settings=FP32,
+            timeout=5,
+            deadline=10,
+        )
+    (rec,) = result["prompts"]
+    assert "reason" in rec["malformed"]["reason"]
+    assert base64.b64decode(rec["malformed"]["wire"]) == wire(lines)
+    assert result["summary"]["verdict"] == "fail"
+    json.dumps(result)
+
+
 def test_run_b1_end_to_end_over_http():
     # The whole path (two streams per prompt, the length, EOS and prompt-id checks, three
     # comparisons) against a canned SSE server and synthetic judges.
@@ -609,6 +982,9 @@ def test_run_b1_end_to_end_over_http():
         no_evidence = harness.summarize(good["prompts"])
         short_r = run(r_greedy=lambda ids: [1, 1, 1])
         short_scores = run(r_score=lambda ids, cont: judge(ids, cont)[:2])
+        # Review pass 3, finding 3: R's own continuation with True for 1, or an id out of range.
+        bool_r = run(r_greedy=lambda ids: [True, 1, 1, 1])
+        range_r = run(r_greedy=lambda ids: [1, 1, V, 1])
         stream_ids["true"] = [1, 1, 2, 1]  # a wrong token at step 2
         bad = run()
         stream_ids["false"] = [1, 1, 2, 1]
@@ -623,6 +999,10 @@ def test_run_b1_end_to_end_over_http():
     assert any("R's own continuation has 3" in f for f in short_r["summary"]["failures"])
     assert short_scores["summary"]["verdict"] == "fail"
     assert any("2 scored steps for 4" in f for f in short_scores["summary"]["failures"])
+    for bad_r in (bool_r, range_r):
+        assert bad_r["summary"]["verdict"] == "fail", bad_r["summary"]
+        assert any(f"not an integer in [0, {V})" in f for f in bad_r["summary"]["failures"])
+        assert bad_r["prompts"][0]["r_by_o"] is None  # O never scored ids that are not ids
     assert bad["summary"]["verdict"] == "fail"
     assert bad["summary"]["comparisons"]["e_by_o"]["divergent_steps"] == 1
     assert shared["summary"]["verdict"] == "fail"

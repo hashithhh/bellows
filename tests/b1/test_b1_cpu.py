@@ -66,6 +66,9 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
     o_score = harness.logits_judge(harness.oracle_last_logits(oracle_model))
     # B1.md §5 (D7): one process holds E (engine thread), R and O here, and the SDPA flags are
     # process-wide, so one `math`-only setting and one read-back after the run cover all three.
+    # The environment record is taken here, after pytest imported torch; a counted run takes it
+    # in its entry point before `import torch` (D7 item 1(a)).
+    environment = harness.arithmetic_environment()
     with (
         sdpa_kernel(SDPBackend.MATH),
         serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id}) as (base, _),
@@ -84,7 +87,7 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
             timeout=5,  # per read; with the deadline, 7 prompts x 2 streams stay under the
             deadline=10,  # mutant runner's 300 s even if every stream hangs or runs on
         )
-        readback = harness.precision_settings()
+        readback = harness.precision_settings(environment)
     result["summary"] = harness.summarize(
         result["prompts"], settings={party: readback for party in harness.PARTIES}
     )

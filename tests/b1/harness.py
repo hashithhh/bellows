@@ -12,12 +12,21 @@ tokenizer's `encode`, and the judges. So the same code serves the CPU test
 A judge is a function `(prompt_ids, continuation) -> list[Step]`: step i is scored on
 `prompt_ids + continuation[:i]`, the candidate's own prefix. `reference_judge` wraps
 `reference.score`; `logits_judge(oracle_last_logits(hf_model))` is the oracle.
+
+In the bf16 tier, ε is never taken on its own: the run passes the committed calibration result
+(`load_calibration`), and the verdict is invalid unless that result is a valid attempt whose ε is
+the run's ε (B1.md §6 item 11, on cc/1.0-b1-prereg).
 """
 
+import asyncio
+import base64
+import hashlib
 import json
 import math
-import time
+import os
+import re
 from dataclasses import dataclass
+from decimal import ROUND_FLOOR, Decimal, localcontext
 
 TOP_K = 5
 COMPARISONS = ("e_by_r", "e_by_o", "r_by_o")
@@ -40,14 +49,39 @@ PINNED = {
 }
 SDP_BACKENDS = ("flash", "mem_efficient", "math", "cudnn", "overrideable")
 FP32_BACKEND = "math"
+RECORDED_ONLY = ("cudnn_allow_tf32", "deterministic_algorithms")  # booleans, required as evidence
+# D7's environment table: any variable with these prefixes must be absent at launch, except the
+# one allowed name. Each party's entry point records them before `import torch`.
+ENV_PREFIXES = ("TORCH_", "PYTORCH_", "CUDA_", "CUBLAS", "CUDNN_", "NVIDIA_")
+ENV_ALLOWED = {"CUDA_VISIBLE_DEVICES"}
+
+# B1.md §6 item 10: one calibration attempt holds 16 prompts x 128 steps x 4 pairs x 3 batch
+# sizes x 2 runs δ values.
+CALIBRATION_N = 16 * 128 * 4 * 3 * 2
+BF16_PROCESS = "bf16"  # the calibration process that ran the bf16 candidates
+# A whole 128-token response is under 100 KB; a body this large is a runaway, not a stream.
+MAX_BODY_BYTES = 16 << 20
 
 
 class Malformed(Exception):
-    """The stream broke the server contract (docs/specs/server.md). It fails B1 for that prompt."""
+    """The stream broke the server contract (docs/specs/server.md). It fails B1 for that prompt.
 
-    def __init__(self, reason, raw):
+    `raw` holds the lines parsed so far; `wire` every byte of the response body received, so a
+    partial line is kept too (B1.md §3).
+    """
+
+    def __init__(self, reason, raw, wire=b""):
         super().__init__(reason)
-        self.reason, self.raw = reason, list(raw)
+        self.reason, self.raw, self.wire = reason, list(raw), bytes(wire)
+
+    def record(self):
+        """JSON-ready: the wire bytes as base64 (lossless) and as text (readable)."""
+        return {
+            "reason": self.reason,
+            "raw": self.raw,
+            "wire": base64.b64encode(self.wire).decode(),
+            "wire_text": self.wire.decode("utf-8", errors="replace"),
+        }
 
 
 @dataclass(frozen=True)
@@ -80,14 +114,20 @@ def rank(logits, top_k=TOP_K):
 
 
 def logits_judge(last_logits, top_k=TOP_K):
-    """A judge from `last_logits(prefix_ids) -> 1-D logits`: one full forward per step."""
+    """A judge from `last_logits(prefix_ids) -> 1-D logits`: one full forward per step.
+
+    The candidate's tokens are checked before any judge sees them (`read_events` for E,
+    `token_problems` for R), so a token that is not an id here is a harness bug.
+    """
 
     def score(prompt_ids, continuation):
         steps = []
         for i, token in enumerate(continuation):
             prefix = list(prompt_ids) + list(continuation[:i])
             top_ids, top_logits, finite, xs = rank(last_logits(prefix), top_k)
-            steps.append(Step(int(token), float(xs[token]), top_ids, top_logits, finite))
+            if not is_int(token) or not 0 <= token < len(xs):
+                raise ValueError(f"step {i}: {token!r} is not a token id in [0, {len(xs)})")
+            steps.append(Step(token, float(xs[token]), top_ids, top_logits, finite))
         return steps
 
     return score
@@ -116,23 +156,26 @@ def reference_judge(reference, model, top_k=TOP_K):
 
     `score` returns only the top-k and the candidate's logit, so R reports whether the whole logit
     row was finite (`StepScore.all_finite`); a -inf at a low rank never reaches the top-k.
+    Nothing is coerced: an id that is not an `int`, or a logit that is not a number, reaches
+    `compare` as it is and makes the comparison malformed (docs/specs/reference.md types).
     """
 
     def score(prompt_ids, continuation):
         out = reference.score(model, list(prompt_ids), list(continuation), top_k=top_k)
-        return [
-            Step(
-                int(s.token),
-                float(s.token_logit),
-                tuple(s.top_ids),
-                tuple(s.top_logits),
-                s.all_finite is True
-                and all(math.isfinite(v) for v in (s.token_logit, *s.top_logits)),
-            )
-            for s in out
-        ]
+        steps = []
+        for s in out:
+            top_ids, top_logits = as_tuple(s.top_ids), as_tuple(s.top_logits)
+            values = (s.token_logit, *(top_logits if type(top_logits) is tuple else ()))
+            finite = s.all_finite is True and all(is_number(v) and math.isfinite(v) for v in values)
+            steps.append(Step(s.token, s.token_logit, top_ids, top_logits, finite))
+        return steps
 
     return score
+
+
+def as_tuple(x):
+    """A list or tuple as a tuple; anything else unchanged, for `step_problem` to reject."""
+    return tuple(x) if type(x) in (list, tuple) else x
 
 
 def check_eps(eps):
@@ -142,6 +185,34 @@ def check_eps(eps):
         return
     if type(eps) not in (int, float) or not math.isfinite(eps) or eps < 0:
         raise ValueError(f"epsilon must be None or a finite number >= 0, got {eps!r}")
+
+
+def epsilon_from_max(max_delta):
+    """B1.md §6 item 4: the smallest 2-significant-figure value strictly greater than max δ, as
+    the nearest float; 0 if max δ is 0. Exact decimal arithmetic on the float's own value."""
+    if max_delta == 0:
+        return 0.0
+    with localcontext() as ctx:
+        ctx.prec = 1000  # a float's exact decimal expansion has at most 767 significant digits
+        d = Decimal(max_delta)
+        unit = Decimal(1).scaleb(d.adjusted() - 1)  # one step in the 2nd significant figure
+        steps = (d / unit).to_integral_value(rounding=ROUND_FLOOR) + 1
+        return float(steps * unit)
+
+
+def step_problem(s):
+    """None if `s` has the types docs/specs/reference.md gives a StepScore, else the reason."""
+    if not is_int(s.token):
+        return f"token {s.token!r} is not an int"
+    if not is_number(s.token_logit):
+        return f"token_logit {s.token_logit!r} is not a number"
+    if type(s.top_ids) is not tuple or not s.top_ids or not all(is_int(t) for t in s.top_ids):
+        return f"top_ids {s.top_ids!r} is not a non-empty list of ints"
+    if type(s.top_logits) is not tuple or len(s.top_logits) != len(s.top_ids):
+        return f"top_logits {s.top_logits!r} does not match top_ids"
+    if not all(is_number(v) for v in s.top_logits):
+        return f"top_logits {s.top_logits!r} are not all numbers"
+    return None
 
 
 def compare(steps, eps=None, expected=None):
@@ -154,21 +225,37 @@ def compare(steps, eps=None, expected=None):
 
     `expected` is the candidate's token list. The judge must return exactly one step per token,
     for that token, or the comparison is `incomplete`: a short score list must not pass by
-    having fewer steps to fail.
+    having fewer steps to fail. A step whose fields have the wrong types (an id that is not an
+    `int`, `True` included) is malformed and makes the comparison incomplete too; it is not
+    coerced.
     """
     check_eps(eps)
     incomplete = None
-    if expected is None:
+    malformed = {i: p for i, s in enumerate(steps) if (p := step_problem(s))}
+    if malformed:
+        first = min(malformed)
+        incomplete = (
+            f"malformed judge scores at steps {sorted(malformed)[:10]} "
+            f"(step {first}: {malformed[first]})"
+        )
+    elif expected is None:
         incomplete = "no expected token list, so completeness was not checked"
     elif len(steps) != len(expected):
         incomplete = f"{len(steps)} scored steps for {len(expected)} candidate tokens"
     else:
-        wrong = [i for i, (s, t) in enumerate(zip(steps, expected, strict=True)) if s.token != t]
+        wrong = [
+            i
+            for i, (s, t) in enumerate(zip(steps, expected, strict=True))
+            if s.token != t or not is_int(t)
+        ]
         if wrong:
             incomplete = f"the judge scored tokens other than the candidate's at steps {wrong[:10]}"
     divergences, allowed, nonfinite, per_step = [], [], [], []
     covered = 0
     for i, s in enumerate(steps):
+        if i in malformed:
+            per_step.append([None, None, None])
+            continue
         if not s.finite:
             nonfinite.append(i)
             per_step.append([s.token, None, None])
@@ -213,8 +300,9 @@ def final_event_problem(event):
     """None if `event` is exactly the final event of the server contract, else the reason."""
     if set(event) != FINAL_KEYS:
         return f"final event keys {sorted(event)}, expected {sorted(FINAL_KEYS)}"
-    if event["done"] is not True or event["reason"] not in REASONS:
-        return f"final event done={event['done']!r}, reason={event['reason']!r}"
+    reason = event["reason"]  # type first: `[] in REASONS` raises TypeError
+    if event["done"] is not True or type(reason) is not str or reason not in REASONS:
+        return f"final event done={event['done']!r}, reason={reason!r}"
     if not is_int(event["num_tokens"]) or type(event["text"]) is not str:
         return "final event num_tokens is not an integer or text is not a string"
     ids = event["prompt_token_ids"]
@@ -233,91 +321,171 @@ def final_event_problem(event):
     return None
 
 
-def read_events(lines, vocab_size, *, max_tokens=None, raw=None):
-    """Parse SSE lines into (token_ids, final_event). Raises Malformed on any contract breach.
+class EventReader:
+    """Parse SSE lines into (token_ids, final_event), one line at a time. Raises Malformed on any
+    contract breach.
 
     Every event is one `data: <json>` line followed by a blank line (docs/specs/server.md);
     comment lines (":") are ignored. An event not closed by a blank line before the stream ends
     is not delivered (WHATWG SSE), so it breaks the contract too. More than `max_tokens` token
-    events is a breach, which also stops a runaway stream early. `raw` collects every line read,
+    events is a breach, which also stops a runaway stream early. `raw` collects every line fed,
     so the caller keeps the evidence when a read fails.
     """
-    raw = [] if raw is None else raw
-    ids, final, open_event = [], None, False
-    for line in lines:
-        raw.append(line)
+
+    def __init__(self, vocab_size, max_tokens=None, raw=None):
+        self.vocab_size, self.max_tokens = vocab_size, max_tokens
+        self.raw = [] if raw is None else raw
+        self.ids, self.final, self.open_event = [], None, False
+
+    def fail(self, reason):
+        raise Malformed(reason, self.raw)
+
+    def feed(self, line):
+        self.raw.append(line)
         if line == "":
-            open_event = False
-            continue
+            self.open_event = False
+            return
         if line.startswith(":"):
-            continue
-        if open_event:
-            raise Malformed("two data lines without a blank line between events", raw)
+            return
+        if self.open_event:
+            self.fail("two data lines without a blank line between events")
         if not line.startswith("data: "):
-            raise Malformed("a line that is not a data event", raw)
-        if final is not None:
-            raise Malformed("an event after the final event", raw)
+            self.fail("a line that is not a data event")
+        if self.final is not None:
+            self.fail("an event after the final event")
         try:
             event = json.loads(line[len("data: ") :])
-        except ValueError:
-            raise Malformed("an event that is not JSON", raw) from None
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
+            self.fail("an event that is not JSON")
         if not isinstance(event, dict):
-            raise Malformed("an event that is not a JSON object", raw)
-        open_event = True
+            self.fail("an event that is not a JSON object")
+        self.open_event = True
         if "done" in event:
             problem = final_event_problem(event)
             if problem:
-                raise Malformed(problem, raw)
-            final = event
-            continue
+                self.fail(problem)
+            self.final = event
+            return
         if set(event) != TOKEN_KEYS or type(event["text"]) is not str:
-            raise Malformed(f"token event keys {sorted(event)} or its text type is wrong", raw)
+            self.fail(f"token event keys {sorted(event)} or its text type is wrong")
         token = event["token_id"]
-        if not is_int(token) or not 0 <= token < vocab_size:
-            raise Malformed(f"token id {token!r} is not an integer in [0, {vocab_size})", raw)
-        ids.append(token)
-        if max_tokens is not None and len(ids) > max_tokens:
-            raise Malformed(f"more than max_new_tokens={max_tokens} token events", raw)
-    if open_event:
-        raise Malformed("the stream ended inside an event (no blank line after it)", raw)
-    if final is None:
-        raise Malformed("the stream ended without a final event", raw)
-    if final["num_tokens"] != len(ids):
-        raise Malformed(f"num_tokens {final['num_tokens']!r} but {len(ids)} token events", raw)
-    return ids, final
+        if not is_int(token) or not 0 <= token < self.vocab_size:
+            self.fail(f"token id {token!r} is not an integer in [0, {self.vocab_size})")
+        self.ids.append(token)
+        if self.max_tokens is not None and len(self.ids) > self.max_tokens:
+            self.fail(f"more than max_new_tokens={self.max_tokens} token events")
+
+    def finish(self):
+        if self.open_event:
+            self.fail("the stream ended inside an event (no blank line after it)")
+        if self.final is None:
+            self.fail("the stream ended without a final event")
+        if self.final["num_tokens"] != len(self.ids):
+            self.fail(f"num_tokens {self.final['num_tokens']!r} but {len(self.ids)} token events")
+        return self.ids, self.final
 
 
-def stream(base_url, prompt, max_new_tokens, *, ignore_eos, vocab_size, timeout=600, deadline=None):
-    """POST /generate and read the whole stream. Raises Malformed on any breach.
+def read_events(lines, vocab_size, *, max_tokens=None, raw=None):
+    """Parse an iterable of SSE lines; see EventReader."""
+    reader = EventReader(vocab_size, max_tokens, raw)
+    for line in lines:
+        reader.feed(line)
+    return reader.finish()
 
-    `timeout` bounds each read and `deadline` the whole stream, in seconds, so an engine that
-    stalls, or keeps sending, fails instead of hanging the run. On a failed read, the lines
-    already read stay in the Malformed record (B1.md §3).
+
+_LINE_END = re.compile(rb"\r\n|\r|\n")
+
+
+def split_lines(buffer, final=False):
+    """(complete lines, rest) of `buffer`. SSE ends a line with CRLF, LF or CR (WHATWG), so a
+    trailing CR is held back until the next byte shows whether an LF follows, unless `final`."""
+    lines, start = [], 0
+    for match in _LINE_END.finditer(buffer):
+        if match.group() == b"\r" and match.end() == len(buffer) and not final:
+            break
+        lines.append(buffer[start : match.start()])
+        start = match.end()
+    return lines, buffer[start:]
+
+
+def stream(
+    base_url,
+    prompt,
+    max_new_tokens,
+    *,
+    ignore_eos,
+    vocab_size,
+    timeout=600,
+    deadline=None,
+    max_bytes=MAX_BODY_BYTES,
+):
+    """POST /generate and read the whole stream to EOF. Raises Malformed on any breach.
+
+    `timeout` bounds each read and `deadline` the whole request, from connecting to EOF, in
+    seconds. The deadline cancels a read in progress, so an engine that stalls, drips bytes that
+    never end a line, keeps sending, or holds the connection open after its final event fails
+    instead of hanging the run. A body past `max_bytes` fails too: comment lines are not counted
+    as events, so they could otherwise grow the buffer until the deadline. Every body byte
+    received stays in the Malformed record as `wire`, and the lines parsed so far as `raw`
+    (B1.md §3).
     """
+    args = (base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes)
+    return asyncio.run(_stream(*args))
+
+
+async def _stream(
+    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes
+):
     import httpx
 
     body = {"prompt": prompt, "max_new_tokens": max_new_tokens, "ignore_eos": ignore_eos}
-    raw = []
-    end = None if deadline is None else time.monotonic() + deadline
+    wire = bytearray()
+    reader = EventReader(vocab_size, max_new_tokens)
 
-    def lines(response):
-        for line in response.iter_lines():
-            if end is not None and time.monotonic() > end:
-                raise Malformed(f"the stream ran past its {deadline} s deadline", raw + [line])
-            yield line
+    def feed(chunks):
+        for chunk in chunks:
+            try:
+                line = chunk.decode("utf-8")
+            except UnicodeDecodeError:
+                reader.raw.append(chunk.decode("utf-8", errors="replace"))
+                reader.fail("a line that is not UTF-8")
+            reader.feed(line)
 
     try:
-        with httpx.Client(timeout=timeout) as client:
-            with client.stream("POST", f"{base_url}/generate", json=body) as r:
-                if r.status_code != 200:
-                    raise Malformed(f"HTTP {r.status_code}", [r.read().decode(errors="replace")])
-                media = r.headers.get("content-type", "").split(";")[0].strip().lower()
-                if media != "text/event-stream":
-                    ctype = r.headers.get("content-type")
-                    raise Malformed(f"content-type {ctype!r}, not text/event-stream", [])
-                return read_events(lines(r), vocab_size, max_tokens=max_new_tokens, raw=raw)
+        async with asyncio.timeout(deadline):
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", f"{base_url}/generate", json=body) as r:
+                    if r.status_code != 200:
+                        async for chunk in r.aiter_raw():
+                            wire += chunk
+                            if len(wire) > max_bytes:
+                                break
+                        raise Malformed(f"HTTP {r.status_code}", [], wire)
+                    media = r.headers.get("content-type", "").split(";")[0].strip().lower()
+                    if media != "text/event-stream":
+                        ctype = r.headers.get("content-type")
+                        raise Malformed(f"content-type {ctype!r}, not text/event-stream", [])
+                    pending = b""
+                    async for chunk in r.aiter_raw():
+                        wire += chunk
+                        if len(wire) > max_bytes:
+                            reader.fail(f"the response body passed {max_bytes} bytes")
+                        lines, pending = split_lines(pending + chunk)
+                        feed(lines)
+                    lines, pending = split_lines(pending, final=True)
+                    feed(lines)
+                    if pending:
+                        reader.fail("the stream ended inside a line (no line ending)")
+                    return reader.finish()
+    except Malformed as error:
+        error.wire = bytes(wire)
+        raise
+    except TimeoutError:
+        reason = f"the request ran past its {deadline} s deadline (connect to EOF)"
+        raise Malformed(reason, reader.raw, wire) from None
     except httpx.HTTPError as error:
-        raise Malformed(f"connection: {type(error).__name__}: {error}", raw) from error
+        reason = f"connection: {type(error).__name__}: {error}"
+        raise Malformed(reason, reader.raw, wire) from error
 
 
 def check_eos(full, stopped, reason, eos_ids):
@@ -337,13 +505,23 @@ def check_eos(full, stopped, reason, eos_ids):
     }
 
 
-def precision_settings():
-    """The arithmetic-policy read-back of B1.md §5 (D7), in this process. Read it after the
-    party's last forward pass."""
+def arithmetic_environment(environ=None):
+    """D7's environment record: every variable whose name has one of ENV_PREFIXES, with its
+    value. A party's entry point takes it before `import torch`, because torch and the CUDA
+    libraries read some of these once at start (B1.md §5, D7 item 1(a))."""
+    environ = os.environ if environ is None else environ
+    return {k: environ[k] for k in sorted(environ) if k.startswith(ENV_PREFIXES)}
+
+
+def precision_settings(environment):
+    """The arithmetic-policy read-back of B1.md §5 (D7), in this process, with the environment
+    record taken at launch (`arithmetic_environment`). Read it after the party's last forward
+    pass."""
     import torch
 
     b = torch.backends
     return {
+        "environment": dict(environment),
         "allow_tf32": b.cuda.matmul.allow_tf32,
         "fp32_precision": getattr(b.cuda.matmul, "fp32_precision", None),
         "float32_matmul_precision": torch.get_float32_matmul_precision(),
@@ -361,12 +539,30 @@ def precision_settings():
 
 
 def policy_problems(settings, fp32):
-    """Where one party's read-back breaks the pinned policy (B1.md §5, D7); [] if it holds."""
+    """Where one party's read-back breaks the pinned policy (B1.md §5, D7); [] if it holds.
+
+    The pinned values, exactly one SDPA backend (math if fp32), both recorded-only fields as
+    booleans, and an environment record holding no variable D7 forbids.
+    """
+    if type(settings) is not dict:
+        return [f"the read-back is not a record: {settings!r}"]
     problems = [
         f"{key} is {settings.get(key, 'missing')!r}, pinned {want!r}"
         for key, want in PINNED.items()
         if key not in settings or settings[key] != want or type(settings[key]) is not type(want)
     ]
+    problems += [
+        f"recorded-only {key} is {settings.get(key, 'missing')!r}, not a boolean"
+        for key in RECORDED_ONLY
+        if type(settings.get(key)) is not bool
+    ]
+    env = settings.get("environment")
+    if type(env) is not dict:
+        problems.append(f"no environment record taken at launch, got {env!r}")
+    else:
+        forbidden = sorted(k for k in env if str(k).startswith(ENV_PREFIXES) and k not in ENV_ALLOWED)
+        if forbidden:
+            problems.append(f"variables D7 forbids were set at launch: {forbidden}")
     sdp = settings.get("sdp_enabled")
     if type(sdp) is not dict or set(sdp) != set(SDP_BACKENDS):
         return problems + [f"sdp_enabled must name exactly {list(SDP_BACKENDS)}, got {sdp!r}"]
@@ -381,6 +577,68 @@ def policy_problems(settings, fp32):
 def policy_key(settings):
     """The read-back values a bf16 gate run must share with its calibration run."""
     return {k: settings.get(k) for k in (*PINNED, "sdp_enabled")}
+
+
+def load_calibration(path):
+    """A committed calibration result (B1.md §6 item 11), with its file name and sha256: the
+    `calibration` argument of `run_b1` and `summarize` in the bf16 tier."""
+    data = open(path, "rb").read()
+    return {"file": str(path), "sha256": hashlib.sha256(data).hexdigest(), "record": json.loads(data)}
+
+
+def calibration_problems(calibration, eps):
+    """Why `calibration` cannot supply this run's ε (B1.md §6 item 11); [] if it can.
+
+    The record must say the attempt was valid, hold the full δ summary, and give an ε that is
+    item 4's rounding of its maximum and the ε this run uses. Its "bf16" process must pass D7
+    with one backend, and every other process as fp32.
+    """
+    if type(calibration) is not dict or set(calibration) != {"file", "sha256", "record"}:
+        return ["the calibration is not a loaded result file (load_calibration)"]
+    out = []
+    digest = calibration["sha256"]
+    if type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        out.append(f"calibration sha256 {digest!r} is not a sha256 hex digest")
+    rec = calibration["record"]
+    if type(rec) is not dict:
+        return out + ["the calibration record is not an object"]
+    if rec.get("valid") is not True or rec.get("invalid") != []:
+        out.append(f"the calibration attempt is not valid: {rec.get('invalid')!r}")
+    delta = rec.get("delta")
+    delta = delta if type(delta) is dict else {}
+    n, top = delta.get("n"), delta.get("max")
+    if n != CALIBRATION_N or not is_int(n):
+        out.append(f"the calibration holds {n!r} δ values, not {CALIBRATION_N}")
+    if not is_number(top) or not math.isfinite(top) or top < 0:
+        out.append(f"the calibration's max δ {top!r} is not a finite number >= 0")
+    elif rec.get("epsilon") != epsilon_from_max(top) or not is_number(rec.get("epsilon")):
+        want = epsilon_from_max(top)
+        out.append(f"the calibration's ε {rec.get('epsilon')!r} is not {want} (max δ {top})")
+    if eps != rec.get("epsilon"):
+        out.append(f"this run's ε {eps!r} is not the calibration's {rec.get('epsilon')!r}")
+    processes = rec.get("settings")
+    if type(processes) is not dict or BF16_PROCESS not in processes or len(processes) < 2:
+        return out + [f"the calibration needs a {BF16_PROCESS!r} process and an fp32 process"]
+    for name, readback in processes.items():
+        fp32 = name != BF16_PROCESS
+        out += [f"calibration process {name}: {x}" for x in policy_problems(readback, fp32)]
+    return out
+
+
+def calibration_evidence(calibration):
+    """What the B1 result keeps of the calibration it took ε from (B1.md §6 item 11, §9)."""
+    if type(calibration) is not dict or type(calibration.get("record")) is not dict:
+        return calibration
+    rec = calibration["record"]
+    kept = ("valid", "invalid", "delta", "epsilon", "settings")
+    return {"file": calibration.get("file"), "sha256": calibration.get("sha256")} | {
+        k: rec.get(k) for k in kept
+    }
+
+
+def token_problems(tokens, vocab_size):
+    """Steps of a token list that are not ids: an `int` (not a bool) in [0, vocab_size)."""
+    return [i for i, t in enumerate(tokens) if not is_int(t) or not 0 <= t < vocab_size]
 
 
 def run_b1(
@@ -403,11 +661,12 @@ def run_b1(
     """Run B1 over `prompts` ([(prompt_id, text)]) against the server at `base_url`.
 
     `r_greedy(prompt_ids)` is R's own continuation of `max_new_tokens` tokens, EOS ignored, for
-    R judged by O. `timeout` bounds each HTTP read and `deadline` each whole stream, in seconds:
-    a stream that stalls or runs on is malformed, so a bad engine fails B1 instead of hanging it.
-    `settings` maps each party in PARTIES to its `precision_settings()` read-back; `calibration`
-    is the calibration run's read-back, required in the bf16 tier (see `summarize`).
-    Returns {"prompts": [...], "summary": {...}}.
+    R judged by O. Its ids are checked like E's before O scores them. `timeout` bounds each HTTP
+    read and `deadline` each whole request, in seconds: a stream that stalls or runs on is
+    malformed, so a bad engine fails B1 instead of hanging it. `settings` maps each party in
+    PARTIES to its `precision_settings()` read-back. In the bf16 tier, `calibration` is the
+    committed calibration result from `load_calibration`, and `eps` must be its ε (see
+    `summarize`). Returns {"prompts": [...], "summary": {...}}.
     """
     check_eps(eps)
     if not is_int(max_new_tokens) or max_new_tokens < 1:
@@ -438,7 +697,7 @@ def run_b1(
                 deadline=deadline,
             )
         except Malformed as error:
-            rec["malformed"] = {"reason": error.reason, "raw": error.raw}
+            rec["malformed"] = error.record()
             continue
         problems = []
         for name, f in (("ignore_eos=true", final), ("ignore_eos=false", final_eos)):
@@ -453,16 +712,22 @@ def run_b1(
         rec["e_tokens"] = full
         rec["eos"] = check_eos(full, stopped, final_eos.get("reason"), eos_ids)
         r_tokens = list(r_greedy(ids))
-        rec["r_tokens"] = r_tokens
-        rec["r_problems"] = (
-            []
-            if len(r_tokens) == max_new_tokens
-            else [f"R's own continuation has {len(r_tokens)} tokens; expected {max_new_tokens}"]
-        )
-        rec["r_reached_eos"] = any(t in eos_ids for t in r_tokens)
+        bad = token_problems(r_tokens, vocab_size)
+        rec["r_tokens"] = [t if is_int(t) else repr(t) for t in r_tokens]  # JSON-ready
+        rec["r_problems"] = []
+        if len(r_tokens) != max_new_tokens:
+            rec["r_problems"].append(
+                f"R's own continuation has {len(r_tokens)} tokens; expected {max_new_tokens}"
+            )
+        if bad:
+            rec["r_problems"].append(
+                f"R's own continuation at steps {bad[:10]} is not an integer in [0, {vocab_size})"
+            )
+        rec["r_reached_eos"] = not bad and any(t in eos_ids for t in r_tokens)
         rec["e_by_r"] = compare(r_score(ids, full), eps, full)
         rec["e_by_o"] = compare(o_score(ids, full), eps, full)
-        rec["r_by_o"] = compare(o_score(ids, r_tokens), None, r_tokens)  # both fp32: strict
+        # Both fp32: strict. Ids that are not ids are never scored; R's problem fails the prompt.
+        rec["r_by_o"] = None if bad else compare(o_score(ids, r_tokens), None, r_tokens)
     return {"prompts": records, "summary": summarize(records, eps, settings, calibration)}
 
 
@@ -470,7 +735,8 @@ def evidence_problems(eps, settings, calibration):
     """Why the run cannot count, from its arithmetic-policy evidence (B1.md §5, D7).
 
     Every party must report a read-back. R and O are always fp32; E is fp32 in the strict tier.
-    In the bf16 tier E must also match the calibration run its ε came from.
+    In the bf16 tier the run's ε must come from a valid calibration result (§6 item 11), and E
+    must match the calibration's bf16 process.
     """
     settings = settings or {}
     out = [f"no arithmetic-policy read-back for party {p}" for p in PARTIES if p not in settings]
@@ -479,10 +745,12 @@ def evidence_problems(eps, settings, calibration):
             fp32 = party != "E" or eps is None
             out += [f"{party}: {x}" for x in policy_problems(settings[party], fp32)]
     if eps is not None:
-        if calibration is None:
-            out.append("bf16 tier without the calibration run's arithmetic-policy read-back")
-        elif "E" in settings and policy_key(settings["E"]) != policy_key(calibration):
-            out.append("E's arithmetic policy differs from the calibration run's")
+        problems = calibration_problems(calibration, eps)
+        out += problems
+        if not problems and "E" in settings:
+            bf16 = calibration["record"]["settings"][BF16_PROCESS]
+            if policy_key(settings["E"]) != policy_key(bf16):
+                out.append("E's arithmetic policy differs from the calibration's bf16 process")
     return out
 
 
@@ -513,7 +781,11 @@ def summarize(records, eps=None, settings=None, calibration=None):
         if not rec["eos"]["ok"]:
             failures.append(f"{p}: EOS check failed: {rec['eos']}")
         for c in COMPARISONS:
-            r, t = rec[c], totals[c]
+            r, t = rec.get(c), totals[c]
+            if r is None:  # only R by O may be skipped, and only when R's ids already fail
+                if c != "r_by_o" or not rec.get("r_problems"):
+                    invalid.append(f"{p}: the {c} comparison is missing")
+                continue
             want = eps if c in bf16 else None
             if r["epsilon"] != want or type(r["epsilon"]) is not type(want):
                 invalid.append(f"{p}: {c} was compared with ε={r['epsilon']!r}, not {want!r}")
@@ -558,4 +830,5 @@ def summarize(records, eps=None, settings=None, calibration=None):
             "note": "EOS path not exercised" if reached == 0 else None,
         },
         "settings": settings,
+        "calibration": calibration_evidence(calibration) if eps is not None else None,
     }
