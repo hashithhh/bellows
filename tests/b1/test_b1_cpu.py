@@ -74,6 +74,7 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
             o_score=o_score,
             r_greedy=lambda ids: reference.greedy(model, ids, n),
             settings={"E, R and O (one process)": harness.precision_settings()},
+            timeout=10,  # 7 prompts x 10 s stays well under the mutant runner's 300 s
         )
     s = result["summary"]
     assert s["verdict"] == "pass", s["failures"] + s["invalid"]

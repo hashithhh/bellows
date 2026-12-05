@@ -261,12 +261,15 @@ def run_b1(
     r_greedy,
     eps=None,
     settings=None,
+    timeout=600,
 ):
     """Run B1 over `prompts` ([(prompt_id, text)]) against the server at `base_url`.
 
     `r_greedy(prompt_ids)` is R's own continuation of `max_new_tokens` tokens, EOS ignored, for
-    R judged by O. `settings` maps party name to `precision_settings()` output; any party with
-    TF32 makes the run invalid. Returns {"prompts": [...], "summary": {...}}.
+    R judged by O. `timeout` bounds each HTTP read in seconds: a stream that stalls longer is
+    malformed, so a hanging engine fails B1 instead of hanging it. `settings` maps party name to
+    `precision_settings()` output; any party with TF32 makes the run invalid.
+    Returns {"prompts": [...], "summary": {...}}.
     """
     eos_ids = set(eos_ids)
     records = []
@@ -276,10 +279,20 @@ def run_b1(
         records.append(rec)
         try:
             full, final = stream(
-                base_url, text, max_new_tokens, ignore_eos=True, vocab_size=vocab_size
+                base_url,
+                text,
+                max_new_tokens,
+                ignore_eos=True,
+                vocab_size=vocab_size,
+                timeout=timeout,
             )
             stopped, final_eos = stream(
-                base_url, text, max_new_tokens, ignore_eos=False, vocab_size=vocab_size
+                base_url,
+                text,
+                max_new_tokens,
+                ignore_eos=False,
+                vocab_size=vocab_size,
+                timeout=timeout,
             )
         except Malformed as error:
             rec["malformed"] = {"reason": error.reason, "raw": error.raw}
