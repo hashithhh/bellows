@@ -87,7 +87,7 @@ def serve_entry(arguments):
         pool = KVPool(model.config, config["kv_blocks"], block_size=KV_BLOCK_SIZE,
                       dtype=model.dtype, device="cuda")
     engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]),
-                    kv_pool=pool)
+                    kv_pool=pool, prefix_cache=bool(config.get("prefix_cache")))
     engine.start()
     try:
         app = create_app(engine, Codec(config["model_dir"]))
@@ -106,6 +106,8 @@ def serve_entry(arguments):
             raise RuntimeError("uvicorn did not stop within 30 s")
     finally:
         engine.stop()
+        if config.get("stats_file"):  # per-request prefix hits, in request order (B9.md §1)
+            Path(config["stats_file"]).write_text(json.dumps(engine.stats))
     torch.cuda.synchronize()
 
 
@@ -337,6 +339,7 @@ def command_run(args):
     e_config.write_text(json.dumps({
         "model_dir": str(args.model_dir), "dtype": torch_dtype, "port": port, "max_len": MAX_LEN,
         "eos_ids": list(EOS_IDS), "stop_file": str(work / "stop"), "kv_blocks": args.kv_blocks,
+        "prefix_cache": args.prefix_cache, "stats_file": str(work / "e-stats.json"),
     }))
     process, evidence = party(run_dir, "E", "serve_entry", e_backend, e_dtype, e_config)
     try:
@@ -380,8 +383,11 @@ def command_run(args):
             calibration=calibration, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S,
         )
     result["tier"] = args.tier
-    result["kv_cache"] = ({"kind": "paged", "blocks": args.kv_blocks, "block_size": KV_BLOCK_SIZE}
+    result["kv_cache"] = ({"kind": "paged", "blocks": args.kv_blocks, "block_size": KV_BLOCK_SIZE,
+                           "prefix_cache": args.prefix_cache}
                           if args.kv_blocks else {"kind": "contiguous"})
+    if args.prefix_cache:
+        result["prefix_hits"] = prefix_hits(work / "e-stats.json", prompts, codec)
     result["e_backend"] = e_backend
     result["start_settings"] = {"E": e_readbacks["start"], "R": r_readbacks["start"],
                                 "O": o_readbacks["start"]}
@@ -396,6 +402,22 @@ def command_run(args):
                       "invalid": result["summary"].get("invalid", [])}, indent=1))
 
 
+def prefix_hits(stats_file, prompts, codec):
+    """B9.md §1: each prompt is sent twice in a row (ignore_eos true, then false); the second
+    must reuse every full block of the prompt but the last token's."""
+    hits = json.loads(Path(stats_file).read_text())["prefix_hits_per_request"]
+    if len(hits) != 2 * len(prompts):
+        raise RuntimeError(f"{len(hits)} requests recorded, expected {2 * len(prompts)}")
+    rows = []
+    for (name, text), cold, warm in zip(prompts, hits[::2], hits[1::2]):
+        want = (len(codec.encode(text)) - 1) // KV_BLOCK_SIZE
+        rows.append({"prompt": name, "cold": cold, "warm": warm, "warm_required": want})
+    short = [r for r in rows if r["warm"] < r["warm_required"]]
+    if short:
+        raise RuntimeError(f"warm requests reused too few blocks: {short[:3]}")
+    return rows
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -404,6 +426,8 @@ def main(argv=None):
     run.add_argument("--model-dir", type=Path, required=True)
     run.add_argument("--kv-blocks", type=int, default=None,
                      help="serve E through a paged KV pool of this many 16-token blocks (Phase 2)")
+    run.add_argument("--prefix-cache", action="store_true",
+                     help="with --kv-blocks: turn the prefix cache on (B9.md §1 precondition)")
     run.add_argument("--epsilon", type=float, help="bf16 tier: the ε copied into B1.md")
     run.add_argument("--calibration", type=Path, help="bf16 tier: the committed calibration.json")
     run.add_argument("--calibration-commit", help="bf16 tier: the full sha that committed it")
