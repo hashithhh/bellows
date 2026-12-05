@@ -2,10 +2,43 @@
 name = "bellows"
 version = "0.1.0"
 requires-python = "==3.12.*"
-dependencies = ["torch==2.15.0+cu132"]
+dependencies = []
+
+# torch comes from one of two indexes. CI has no GPU and must not download
+# the CUDA wheels; the laptop needs cu132. Pick one: `uv sync --extra cu132`
+# (laptop) or `uv sync --extra cpu` (CI).
+[project.optional-dependencies]
+cpu = ["torch==2.15.0"]
+cu132 = ["torch==2.15.0"]
+
+[dependency-groups]
+# Contract tests and the B1 oracle skip when these are missing, so CI must
+# install all of them or a green run proves nothing (R1).
+# opentelemetry-api 1.46 makes fastapi 0.165 answer every request with 500.
+test = [
+    "pytest==8.4.2",
+    "numpy",
+    "transformers==5.26.0",
+    "safetensors",
+    "fastapi==0.165.1",
+    "uvicorn",
+    "httpx",
+    "opentelemetry-api<1.46",
+]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cu132" }]]
 
 [tool.uv.sources]
-torch = { index = "pytorch-cu132" }
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu132", extra = "cu132" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [[tool.uv.index]]
 name = "pytorch-cu132"

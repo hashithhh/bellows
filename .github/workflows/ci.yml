@@ -25,7 +25,6 @@ jobs:
       - name: Lint
         run: uvx ruff@0.15.0 check .
       - name: CPU tests
-        run: >-
-          uv run --no-project --python 3.12.16
-          --with pytest==8.4.2 --with torch==2.15.0+cpu
-          --index https://download.pytorch.org/whl/cpu python -m pytest -q
+        run: |
+          uv sync --locked --python 3.12.16 --extra cpu --group test
+          uv run --no-sync python -m pytest -q -rs
