@@ -1,0 +1,190 @@
+USDT:2026-12-05 20:46:54 114802:114802 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:46:54 114802:114802 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:46:55 114802:114802 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:46:56 114802:114802 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:46:56 114802:114802 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:46:56 114802:114802 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:01 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:01 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: Memory efficient kernel not used because: (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp:1387.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: Memory Efficient attention has been runtime disabled. (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/sdp_utils_cpp.h:618.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: Flash attention kernel not used because: (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp:1389.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: Flash Attention does not support non-null attn_mask. (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/sdp_utils_cpp.h:279.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: cuDNN attention kernel not used because: (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp:1391.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/hashithhh/.cache/bellows-review/cudaenv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:183: UserWarning: cuDNN attention has been runtime disabled. (Triggered internally at /__w/pytorch/pytorch/aten/src/ATen/native/transformers/cuda/sdp_utils.cpp:1065.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:02 114850:114850 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:07 114897:114897 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:07 114897:114897 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:15 114897:114897 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:16 114897:114897 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:18 114897:114897 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:19 114897:114897 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:23 114959:114959 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:24 114959:114959 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:25 114959:114959 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:25 114959:114959 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-05 20:47:26 114959:114959 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-05 20:47:26 114959:114959 SyncActivityProfilerHandler.cpp:46] profiler_stop
+{
+ "backend_b": "mem_efficient",
+ "purpose": "D7 item 5 feasibility probe; not an attempt",
+ "backends": {
+  "mem_efficient": {
+   "attention_kernels": {
+    "b1": [
+     "fmha_cutlassF_bf16_aligned_64x128_rf_sm80(PyTorchMemEffAttention::AttentionKernel<cutlass::bfloat16_t, cutlass::arch::Sm80, true, 64, 128, 128, true, true>::Par"
+    ],
+    "b16": [
+     "fmha_cutlassF_bf16_aligned_64x128_rf_sm80(PyTorchMemEffAttention::AttentionKernel<cutlass::bfloat16_t, cutlass::arch::Sm80, true, 64, 128, 128, true, true>::Par"
+    ],
+    "b4": [
+     "fmha_cutlassF_bf16_aligned_64x128_rf_sm80(PyTorchMemEffAttention::AttentionKernel<cutlass::bfloat16_t, cutlass::arch::Sm80, true, 64, 128, 128, true, true>::Par"
+    ]
+   },
+   "batches": {
+    "b16:0-15": "ran",
+    "b1:0-0": "ran",
+    "b1:1-1": "ran",
+    "b1:10-10": "ran",
+    "b1:11-11": "ran",
+    "b1:12-12": "ran",
+    "b1:13-13": "ran",
+    "b1:14-14": "ran",
+    "b1:15-15": "ran",
+    "b1:2-2": "ran",
+    "b1:3-3": "ran",
+    "b1:4-4": "ran",
+    "b1:5-5": "ran",
+    "b1:6-6": "ran",
+    "b1:7-7": "ran",
+    "b1:8-8": "ran",
+    "b1:9-9": "ran",
+    "b4:0-3": "ran",
+    "b4:12-15": "ran",
+    "b4:4-7": "ran",
+    "b4:8-11": "ran"
+   }
+  },
+  "flash": {
+   "attention_kernels": {
+    "b1": [
+     "void pytorch_flash::flash_fwd_kernel<Flash_fwd_kernel_traits<128, 128, 32, 4, false, false, cutlass::bfloat16_t, Flash_kernel_traits<128, 128, 32, 4, cutlass::b",
+     "void pytorch_flash::flash_fwd_kernel<Flash_fwd_kernel_traits<128, 64, 64, 4, false, false, cutlass::bfloat16_t, Flash_kernel_traits<128, 64, 64, 4, cutlass::bfl"
+    ]
+   },
+   "batches": {
+    "b16:0-15": "raised: No available kernel. Aborting execution.",
+    "b1:0-0": "ran",
+    "b1:1-1": "ran",
+    "b1:10-10": "ran",
+    "b1:11-11": "ran",
+    "b1:12-12": "ran",
+    "b1:13-13": "ran",
+    "b1:14-14": "ran",
+    "b1:15-15": "ran",
+    "b1:2-2": "ran",
+    "b1:3-3": "ran",
+    "b1:4-4": "ran",
+    "b1:5-5": "ran",
+    "b1:6-6": "ran",
+    "b1:7-7": "ran",
+    "b1:8-8": "ran",
+    "b1:9-9": "ran",
+    "b4:0-3": "raised: No available kernel. Aborting execution.",
+    "b4:12-15": "raised: No available kernel. Aborting execution.",
+    "b4:4-7": "raised: No available kernel. Aborting execution.",
+    "b4:8-11": "raised: No available kernel. Aborting execution."
+   }
+  },
+  "cudnn": {
+   "attention_kernels": {
+    "b1": [
+     "cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16_knob_1_64x32x128_4x1x1_cga1x1x1_kernel0_0",
+     "cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16_knob_1_64x64x128_4x1x1_cga1x1x1_kernel0_0"
+    ],
+    "b16": [
+     "cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16_knob_1_64x64x128_4x1x1_cga1x1x1_kernel0_0"
+    ],
+    "b4": [
+     "cudnn_generated_fort_native_sdpa_sm80_flash_fprop_wmma_f16_knob_1_64x64x128_4x1x1_cga1x1x1_kernel0_0"
+    ]
+   },
+   "batches": {
+    "b16:0-15": "ran",
+    "b1:0-0": "ran",
+    "b1:1-1": "ran",
+    "b1:10-10": "ran",
+    "b1:11-11": "ran",
+    "b1:12-12": "ran",
+    "b1:13-13": "ran",
+    "b1:14-14": "ran",
+    "b1:15-15": "ran",
+    "b1:2-2": "ran",
+    "b1:3-3": "ran",
+    "b1:4-4": "ran",
+    "b1:5-5": "ran",
+    "b1:6-6": "ran",
+    "b1:7-7": "ran",
+    "b1:8-8": "ran",
+    "b1:9-9": "ran",
+    "b4:0-3": "ran",
+    "b4:12-15": "ran",
+    "b4:4-7": "ran",
+    "b4:8-11": "ran"
+   }
+  },
+  "math": {
+   "attention_kernels": {
+    "b1": [
+     "void (anonymous namespace)::softmax_warp_forward<float, float, float, 3, false, false, 32>(float*, float const*, int, int, int, bool const*, int, bool)",
+     "void (anonymous namespace)::softmax_warp_forward<float, float, float, 4, false, false, 32>(float*, float const*, int, int, int, bool const*, int, bool)"
+    ],
+    "b16": [
+     "void (anonymous namespace)::softmax_warp_forward<float, float, float, 8, false, false, 32>(float*, float const*, int, int, int, bool const*, int, bool)"
+    ],
+    "b4": [
+     "void (anonymous namespace)::softmax_warp_forward<float, float, float, 3, false, false, 32>(float*, float const*, int, int, int, bool const*, int, bool)",
+     "void (anonymous namespace)::softmax_warp_forward<float, float, float, 4, false, false, 32>(float*, float const*, int, int, int, bool const*, int, bool)"
+    ]
+   },
+   "batches": {
+    "b16:0-15": "ran",
+    "b1:0-0": "ran",
+    "b1:1-1": "ran",
+    "b1:10-10": "ran",
+    "b1:11-11": "ran",
+    "b1:12-12": "ran",
+    "b1:13-13": "ran",
+    "b1:14-14": "ran",
+    "b1:15-15": "ran",
+    "b1:2-2": "ran",
+    "b1:3-3": "ran",
+    "b1:4-4": "ran",
+    "b1:5-5": "ran",
+    "b1:6-6": "ran",
+    "b1:7-7": "ran",
+    "b1:8-8": "ran",
+    "b1:9-9": "ran",
+    "b4:0-3": "ran",
+    "b4:12-15": "ran",
+    "b4:4-7": "ran",
+    "b4:8-11": "ran"
+   }
+  }
+ }
+}

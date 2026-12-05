@@ -87,7 +87,14 @@ def batches(count, size):
 
 def load_model(config, dtype, attention):
     import torch
+    import tqdm
     from transformers import AutoModelForCausalLM
+    from transformers.utils import logging as hf_logging
+
+    # The loading progress bar starts tqdm's monitor thread, and run_party refuses to read back
+    # the policy while any thread other than the main one is alive.
+    tqdm.tqdm.monitor_interval = 0
+    hf_logging.disable_progress_bar()
 
     model = AutoModelForCausalLM.from_pretrained(
         config["model_dir"], dtype=getattr(torch, dtype), attn_implementation=attention,
@@ -257,23 +264,44 @@ def fp32_premise_and_judge(arguments):
     (scratch / "judged.json").write_text(support.encode_json(report))
 
 
+def attention_kernels(run):
+    """Names of the GPU kernels `run()` launched that look like attention, from the profiler.
+    Evidence of which SDPA implementation executed; no values are read."""
+    from torch.profiler import ProfilerActivity, profile
+
+    with profile(activities=[ProfilerActivity.CUDA]) as prof:
+        run()
+    names = {e.name for e in prof.events() if e.device_type.name == "CUDA"}
+    words = ("attention", "fmha", "flash", "sdpa", "softmax", "cudnn", "efficient")
+    return sorted(n[:160] for n in names if any(w in n.lower() for w in words))
+
+
 def probe_entry(arguments):
     """Feasibility probe body: prefill and one cached decode per calibration batch. It keeps no
-    logits; it only notes whether SDPA raised (D7 item 5)."""
+    logits; it notes whether SDPA raised (D7 item 5) and, for each batch size, the attention
+    kernels that ran (which implementation the one enabled backend dispatched to)."""
     config = read_config(arguments)
     model = load_model(config, "bfloat16", "sdpa")
     ids = config["prompt_ids"]
-    outcome = {}
+    outcome, kernels = {}, {}
     for size in config["batch_sizes"]:
         for chunk in batches(len(ids), size):
             label = f"b{size}:{chunk[0]}-{chunk[-1]}"
+            prompts = [ids[i] for i in chunk]
+
+            def run():
+                generate(model, prompts, 2, keep_rows=False, pad_id=config["pad_id"])
+
             try:
-                generate(model, [ids[i] for i in chunk], 2, keep_rows=False,
-                         pad_id=config["pad_id"])
+                if f"b{size}" in kernels:
+                    run()
+                else:
+                    kernels[f"b{size}"] = attention_kernels(run)
                 outcome[label] = "ran"
             except RuntimeError as error:  # SDPA raises "No available kernel" (or similar)
                 outcome[label] = f"raised: {str(error).splitlines()[0][:300]}"
-    Path(config["probe_out"]).write_text(support.encode_json(outcome))
+    Path(config["probe_out"]).write_text(support.encode_json(
+        {"batches": dict(sorted(outcome.items())), "attention_kernels": kernels}))
 
 
 # --- driver (no torch here) -------------------------------------------------------------------
@@ -393,7 +421,7 @@ def command_probe(args):
         except ValueError as error:
             result["backends"][backend] = {"party": f"rejected: {error}"}
     support.write_json(out_dir / "probe.json", result)
-    runs_everything = all(v == "ran" for v in result["backends"][BACKEND_B].values())
+    runs_everything = all(v == "ran" for v in result["backends"][BACKEND_B].get("batches", {"": 0}).values())
     print(json.dumps(result, indent=1))
     return 0 if runs_everything else 1
 

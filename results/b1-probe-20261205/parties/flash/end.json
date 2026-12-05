@@ -1,0 +1,19 @@
+{
+  "allow_bf16_reduced_precision_reduction": true,
+  "allow_tf32": false,
+  "cudnn_allow_tf32": true,
+  "deterministic_algorithms": false,
+  "environment": {
+    "CUDA_VISIBLE_DEVICES": "0"
+  },
+  "float32_matmul_precision": "highest",
+  "fp16_bf16_reduction_math_sdp": false,
+  "fp32_precision": "none",
+  "sdp_enabled": {
+    "cudnn": false,
+    "flash": true,
+    "math": false,
+    "mem_efficient": false,
+    "overrideable": false
+  }
+}
