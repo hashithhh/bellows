@@ -43,9 +43,9 @@ def fake_sampler(rows):
     @contextmanager
     def sampler(path, window):
         path.write_text(rows)
-        window["start"] = T0 + timedelta(milliseconds=50)
+        window.update(start_s=0.0, rows_at_start=1)
         yield
-        window["end"] = T0 + timedelta(milliseconds=150)
+        window.update(end_s=0.1, rows_at_end=1, rows_after_end=len(rows.splitlines()))
     return sampler
 
 
@@ -194,15 +194,21 @@ class MeasurementTests(unittest.TestCase):
     def test_power_samples_must_cover_the_workload_without_gaps(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "power.csv"
-            window = {"start": T0 + timedelta(milliseconds=100), "end": T0 + timedelta(seconds=3)}
-            path.write_text(stamped(*[60] * 17))  # T0 .. T0+3.2 s every 200 ms
+            # 3 s workload on the monotonic clock, 15 rows arrived during it.
+            window = {"start_s": 10.0, "end_s": 13.0, "rows_at_start": 1, "rows_at_end": 16, "rows_after_end": 17}
+            path.write_text(stamped(*[60] * 17))
             self.assertEqual(measurement.power_sample_errors(path, 60, window), [])
-            # One sample then silence: the stalled-but-alive sampler found in review.
-            path.write_text(stamped(60))
-            self.assertIn("power samples do not cover the whole workload",
-                          measurement.power_sample_errors(path, 60, window))
-            path.write_text(stamped(60, 60, step_ms=3200))  # covers both ends, 3.2 s apart
-            errors = measurement.power_sample_errors(path, 60, window)
+            # One row then silence: the stalled-but-alive sampler. Its row count
+            # does not grow, whatever the wall clock says.
+            stalled = {**window, "rows_at_end": 1, "rows_after_end": 2}
+            self.assertIn("too few power samples during the workload: 0 in 3000 ms",
+                          measurement.power_sample_errors(path, 60, stalled))
+            # A backward wall-clock step makes the stamps go backwards: refuse.
+            path.write_text(stamped(60, 60) + stamped(60))
+            errors = measurement.power_sample_errors(path, 60, {**window, "rows_at_end": 3})
+            self.assertTrue(any("backwards" in error for error in errors), errors)
+            path.write_text(stamped(60, 60, step_ms=3200))
+            errors = measurement.power_sample_errors(path, 60, {**window, "rows_at_end": 2})
             self.assertTrue(any("gap" in error for error in errors), errors)
             self.assertEqual(measurement.power_sample_errors(path, 60, {}),
                              ["power sampling did not span the workload"])
@@ -261,6 +267,7 @@ class MeasurementTests(unittest.TestCase):
         for boost, rows, reason in [
             (True, stamped(60, 60), "start: nvidia-powerd is active"),
             (False, stamped(60, 75), "run: in-run power limit left 60 W (max 75 W)"),
+            ([False, True], stamped(60, 60), "end: nvidia-powerd is active"),
         ]:
             with TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -285,7 +292,7 @@ class MeasurementTests(unittest.TestCase):
                         patch.object(measurement, "command_output", side_effect=["a" * 40, ""]),
                         patch.object(measurement, "capture_environment", return_value=snapshot),
                         patch.object(measurement, "verify_preregistration"),
-                        patch.object(measurement, "dynamic_boost_active", return_value=boost),
+                        patch.object(measurement, "dynamic_boost_active", side_effect=boost if isinstance(boost, list) else [boost] * 2),
                         patch.object(measurement, "power_sampler", fake_sampler(rows)),
                         patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
                     ):
@@ -293,7 +300,7 @@ class MeasurementTests(unittest.TestCase):
                     result = json.loads((root / "results/boost/summary.json").read_text())
                     self.assertFalse(result["valid"])
                     self.assertTrue(any(r.startswith(reason) for r in result["invalid_reasons"]), result)
-                    self.assertEqual(marker.exists(), not boost)
+                    self.assertEqual(marker.exists(), boost is not True)
                 finally:
                     os.chdir(previous)
 
