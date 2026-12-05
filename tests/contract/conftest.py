@@ -7,7 +7,7 @@ absent; the tests that need them skip instead (CI stays green before R1 lands).
 import json
 
 import pytest
-from support import SEED, TINY_CONFIG, write_checkpoint
+from support import SEED, TINY_CONFIG, TOL, write_checkpoint
 
 
 @pytest.fixture(scope="session")
@@ -75,3 +75,52 @@ def tiny_prompts():
     torch = pytest.importorskip("torch")
     g = torch.Generator().manual_seed(SEED + 2)
     return [torch.randint(0, 500, (n,), generator=g).tolist() for n in (1, 15, 16, 17, 20, 33)]
+
+
+# Token-level tests (engine, server, B1) need a model whose greedy output depends on attention and
+# positions. At HF's init scale the tiny model mostly copies its last input token: measured
+# 2026-12-05, 5 of 6 prompts give one repeated token, and a cached-path position bug changes the
+# tokens on 1 of 6. With the projection weights scaled by 8, every prompt gives 9-25 distinct
+# tokens and the same bug changes all 6. The scaling brings near-ties, so prompts are searched.
+LIVELY_SCALE = 8
+LIVELY_STEPS = 32
+LIVELY_LENGTHS = (1, 15, 16, 17, 31, 32, 33)  # block-size-16 edges (ADR-011)
+_PROJECTIONS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+
+
+@pytest.fixture(scope="session")
+def lively_checkpoint(tiny_state_dict, tmp_path_factory):
+    sd = {
+        k: v * LIVELY_SCALE if any(p in k for p in _PROJECTIONS) else v
+        for k, v in tiny_state_dict.items()
+    }
+    return write_checkpoint(tmp_path_factory.mktemp("lively-qwen3"), sd)
+
+
+@pytest.fixture(scope="session")
+def lively_cases(lively_checkpoint, oracle):
+    """[(prompt_ids, oracle_greedy_tokens)], one per LIVELY_LENGTHS, LIVELY_STEPS tokens each.
+
+    Each prompt is the first seeded draw whose every greedy step has an oracle top-1/top-2 margin
+    of at least 100x the tolerance and that yields at least 4 distinct tokens. Agreement at a
+    near-tie would be luck, not evidence. A greedy run's first n tokens are its n-step run.
+    """
+    torch = pytest.importorskip("torch")
+    cases = []
+    for n in LIVELY_LENGTHS:
+        g = torch.Generator().manual_seed(SEED + 1000 + n)
+        for _ in range(40):
+            prompt = torch.randint(0, 500, (n,), generator=g).tolist()
+            cur, out, margin = list(prompt), [], float("inf")
+            for _ in range(LIVELY_STEPS):
+                last = oracle(lively_checkpoint, cur)[-1]
+                top2 = last.topk(2).values
+                margin = min(margin, (top2[0] - top2[1]).item())
+                out.append(int(last.argmax()))
+                cur.append(out[-1])
+            if margin >= 100 * TOL["atol"] and len(set(out)) >= 4:
+                cases.append((prompt, out))
+                break
+        else:
+            pytest.fail(f"no margin-safe lively prompt of length {n} in 40 draws")
+    return cases
