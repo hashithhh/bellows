@@ -297,3 +297,32 @@ def test_the_loader_uses_the_harness_provenance_checks(tmp_path, parties, monkey
     git(repo, *identity, "commit", "-qm", "unrelated")
     with pytest.raises(ValueError, match="not an ancestor"):
         support.load_registered_calibration(repo, "calibration.json", sha, 0.26)
+
+
+def test_a_parent_outside_pytest_can_finish_a_party(tmp_path):
+    """A calibration driver is a plain process: tests/b1 is not on its path, and the evidence
+    directory's parent may not exist yet. Found by the first GPU probe launch, 2026-12-05."""
+    driver = (
+        "import sys\n"
+        "from scripts import b1_run_support as s\n"
+        "assert 'harness' not in sys.modules\n"
+        f"p = s.launch_party({str(REPO)!r}, 'scripts.b1_party_fixtures:forward', [],"
+        f" evidence={str(tmp_path / 'new' / 'party')!r}, backend='math', dtype='fp32',"
+        " cuda_visible_devices='')\n"
+        f"s.finish_party(p, {str(tmp_path / 'new' / 'party')!r}, backend='math', dtype='fp32')\n"
+    )
+    env = support.party_environment(REPO, "") | {"PYTHONPATH": str(REPO)}
+    run = subprocess.run([sys.executable, "-c", driver], cwd=REPO, env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert run.returncode == 0, run.stderr
+    assert exit_record(tmp_path / "new" / "party")["problems"] == []
+
+
+def test_load_harness_refuses_another_module_named_harness(tmp_path, monkeypatch):
+    impostor = tmp_path / "harness.py"
+    impostor.write_text("")
+    monkeypatch.delitem(sys.modules, "harness")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(ImportError, match="resolved to"):
+        support.load_harness()
+    monkeypatch.delitem(sys.modules, "harness")
