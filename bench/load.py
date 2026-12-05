@@ -42,7 +42,7 @@ class Sample:
         }
 
 
-async def events(response):
+async def events(response: httpx.Response):
     pending = b""
     data = None
     async for chunk in response.aiter_bytes():
@@ -81,7 +81,7 @@ def validate_final(event, workload, token_count):
         raise ValueError("invalid SSE terminal event for fixed-length workload")
 
 
-async def request(client, workload, request_id, scheduled_ns=None):
+async def request(client: httpx.AsyncClient, workload: Workload, request_id, scheduled_ns=None):
     if workload.output_tokens < 1 or not math.isfinite(workload.timeout_s) or workload.timeout_s <= 0:
         raise ValueError("expected positive output token count and a finite positive timeout")
     payload = {"prompt": workload.prompt, "max_new_tokens": workload.output_tokens, "ignore_eos": True}
@@ -111,7 +111,7 @@ async def request(client, workload, request_id, scheduled_ns=None):
     return Sample(request_id, scheduled_ns, send_ns, tuple(token_ns), time.perf_counter_ns())
 
 
-async def closed_loop(client, workload, *, count, concurrency):
+async def closed_loop(client: httpx.AsyncClient, workload: Workload, *, count, concurrency):
     """Send one request at a time in each worker."""
     if not 1 <= concurrency <= count:
         raise ValueError("expected 1 <= concurrency <= count")
@@ -124,7 +124,7 @@ async def closed_loop(client, workload, *, count, concurrency):
     return sorted((sample for task in workers for sample in task.result()), key=lambda sample: sample.request_id)
 
 
-async def poisson(client, workload, *, count, rate, seed):
+async def poisson(client: httpx.AsyncClient, workload: Workload, *, count, rate, seed):
     """Issue a finite Poisson schedule. Size the client's pool for the offered load."""
     if count < 1 or not math.isfinite(rate) or rate <= 0:
         raise ValueError("expected a positive request count and a finite positive arrival rate")
