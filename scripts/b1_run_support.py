@@ -20,9 +20,22 @@ import sys
 import threading
 
 
+HARNESS_DIR = Path(__file__).resolve().parents[1] / "tests" / "b1"
 BATCH_SIZES = (1, 4, 16)
 SYSTEM_ENVIRONMENT = {"PATH": os.defpath, "LC_ALL": "C.UTF-8"}
 DTYPES = ("fp32", "bf16")
+
+
+def load_harness():
+    """The B1 harness (tests/b1/harness.py) from any process: a party has it on PYTHONPATH, a
+    parent such as a calibration driver may not. Refuses a different module named `harness`."""
+    if str(HARNESS_DIR) not in sys.path:
+        sys.path.append(str(HARNESS_DIR))
+    import harness
+
+    if Path(harness.__file__).resolve() != HARNESS_DIR / "harness.py":
+        raise ImportError(f"`harness` resolved to {harness.__file__}, not {HARNESS_DIR}")
+    return harness
 
 
 def party_environment(repo, cuda_visible_devices):
@@ -96,7 +109,7 @@ def readback_problems(start, end, backend, dtype, harness):
 
 def run_party(evidence, backend, dtype, entry_point, arguments):
     """Call an entry point that must return only after its forwards and workers have stopped."""
-    import harness
+    harness = load_harness()
 
     if "torch" in sys.modules:
         raise RuntimeError("B1 launch must capture its environment before importing Torch")
@@ -115,7 +128,7 @@ def run_party(evidence, backend, dtype, entry_point, arguments):
         getattr(torch._C, f"_set_sdp_use_{name}")(name == backend)
 
     evidence = Path(evidence)
-    evidence.mkdir()
+    evidence.mkdir(parents=True)  # never exist_ok: a party's evidence is written once
     start = harness.precision_settings(environment)
     write_json(evidence / "start.json", start)
     problems = single_problems(start, "start", backend, dtype, harness)
@@ -148,7 +161,7 @@ def finish_party(process, evidence, *, backend, dtype, timeout=None):
     Writes `exit.json` in the evidence directory: the return code and the problems found, so a
     rejected party stays on record. Returns {"start", "end"} or raises ValueError.
     """
-    import harness
+    harness = load_harness()
 
     returncode = process.wait(timeout=timeout)
     evidence = Path(evidence)
@@ -161,7 +174,7 @@ def finish_party(process, evidence, *, backend, dtype, timeout=None):
             problems.append(f"{label}.json unreadable: {error}")
     if len(readbacks) == 2:
         problems += readback_problems(readbacks["start"], readbacks["end"], backend, dtype, harness)
-    evidence.mkdir(exist_ok=True)  # a party refused before mkdir still gets its record
+    evidence.mkdir(parents=True, exist_ok=True)  # a party refused before mkdir keeps a record
     write_json(evidence / "exit.json", {
         "returncode": returncode, "backend": backend, "dtype": dtype, "problems": problems,
     })
@@ -192,7 +205,7 @@ def write_calibration_result(
     `evidence` maps each calibration process name to the evidence directory of a party that
     `finish_party` accepted. The bf16 process is named `harness.BF16_PROCESS`.
     """
-    import harness
+    harness = load_harness()
 
     errors = list(invalid)
     try:
@@ -265,7 +278,7 @@ def load_registered_calibration(repo, path, commit, epsilon):
     `harness.load_calibration` does the provenance work (full sha, ancestor of HEAD, working copy
     equal to the committed blob, Git run with its own environment); this adds the ε checks.
     """
-    import harness
+    harness = load_harness()
 
     loaded = harness.load_calibration(path, repo=repo, commit=commit)
     problems = harness.calibration_problems(loaded, epsilon)
