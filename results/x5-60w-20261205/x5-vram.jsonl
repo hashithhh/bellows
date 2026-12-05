@@ -1,0 +1,4 @@
+{"replicate": 1, "before_free_bytes": 5916983296, "total_bytes": 6053232640}
+{"replicate": 1, "before_free_bytes": 5916983296, "after_free_bytes": 4700635136, "total_bytes": 6053232640, "weight_footprint_bytes": 1216348160, "torch_allocated_bytes": 1192115200, "torch_reserved_bytes": 1216348160, "kv_token_upper_bound": 40986}
+{"replicate": 2, "before_free_bytes": 5916983296, "total_bytes": 6053232640}
+{"replicate": 2, "before_free_bytes": 5916983296, "after_free_bytes": 4700635136, "total_bytes": 6053232640, "weight_footprint_bytes": 1216348160, "torch_allocated_bytes": 1192115200, "torch_reserved_bytes": 1216348160, "kv_token_upper_bound": 40986}

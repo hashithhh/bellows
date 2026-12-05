@@ -1,0 +1,18 @@
+{
+  "model_sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+  "thermal_replicates": [
+    {
+      "replicate": 1,
+      "initial_temperature_c": 40,
+      "reference_sm_mhz": 2535.0,
+      "settled_s": 29.524880681001378
+    },
+    {
+      "replicate": 2,
+      "initial_temperature_c": 50,
+      "reference_sm_mhz": 2535.0,
+      "settled_s": 29.52619878400219
+    }
+  ],
+  "warmup_candidate_s": 30
+}

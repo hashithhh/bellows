@@ -1,0 +1,6 @@
+X5 replicate 1: cooldown and sustained load
+X5 replicate 1: paired timing and model load
+Loading weights:   0%|          | 0/311 [00:00<?, ?it/s]Loading weights: 100%|██████████| 311/311 [00:00<00:00, 6212.24it/s]
+X5 replicate 2: cooldown and sustained load
+X5 replicate 2: paired timing and model load
+Loading weights:   0%|          | 0/311 [00:00<?, ?it/s]Loading weights: 100%|██████████| 311/311 [00:00<00:00, 12924.86it/s]
