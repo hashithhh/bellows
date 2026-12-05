@@ -1,0 +1,7 @@
+--- a/tests/mutants/fixtures/toy_decode.py
++++ b/tests/mutants/fixtures/toy_decode.py
+@@ -11,3 +11,3 @@
+         generated.append(token)
+-        if token == EOS:
++        if token == EOS + 1:
+             break

@@ -28,3 +28,5 @@ jobs:
         run: |
           uv sync --locked --python 3.12.16 --extra cpu --group test
           uv run --no-sync python -m pytest -q -rs
+      - name: Mutation runner fixture
+        run: uv run --no-sync bash scripts/run_mutants.sh --fixture
