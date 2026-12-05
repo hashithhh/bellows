@@ -14,7 +14,7 @@ import fcntl
 import json
 import math
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import platform
 import re
@@ -98,56 +98,105 @@ def dynamic_boost_active(run=subprocess.run):
     # nvidia-powerd raises the enforced limit only under load (seen 60 -> 75 W on
     # 2026-12-05), so idle start/end snapshots cannot catch it on their own.
     result = run(["systemctl", "is-active", "nvidia-powerd"], capture_output=True, text=True, timeout=15)
-    state = result.stdout.strip()
-    if state == "active":
+    state, code, stderr = result.stdout.strip(), result.returncode, result.stderr.strip()
+    if (state, code) == ("active", 0) and not stderr:
         return True
-    if state in {"inactive", "failed"}:
+    # systemctl reports a stopped unit with exit 3. Anything else, including a
+    # query that failed while printing "inactive", must not read as "Boost off".
+    if state in {"inactive", "failed"} and code == 3 and not stderr:
         return False
-    # A failed query must not read as "Boost off".
-    raise ValueError(f"nvidia-powerd state is indeterminate: {state!r} (exit {result.returncode})")
+    raise ValueError(f"nvidia-powerd state is indeterminate: {state!r}, exit {code}, stderr {stderr!r}")
+
+
+NVSMI_TIME = "%Y/%m/%d %H:%M:%S.%f"
+
+
+def parse_power_sample(line):
+    fields = next(csv.reader([line], skipinitialspace=True), [])
+    if len(fields) != 3:
+        raise ValueError(f"unreadable in-run power sample: {line!r}")
+    try:
+        stamp = datetime.strptime(fields[0], NVSMI_TIME)
+        limit, draw = float(fields[1]), float(fields[2])
+    except ValueError:
+        raise ValueError(f"unreadable in-run power sample: {line!r}") from None
+    if not (math.isfinite(limit) and math.isfinite(draw)):
+        raise ValueError(f"unreadable in-run power sample: {line!r}")
+    return stamp, limit
+
+
+def complete_lines(path):
+    # The sampler may be mid-write; only newline-terminated rows are final.
+    return path.read_text().split("\n")[:-1]
 
 
 @contextmanager
-def power_sampler(path, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_timeout_s=10, clock=time.monotonic):
-    with path.open("x") as file:
+def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_timeout_s=10,
+                  now=datetime.now, sleep=time.sleep):
+    """Sample the enforced limit around the workload; fill window with its start and end.
+
+    nvidia-smi stamps rows with local wall time, so the window uses the same clock.
+    """
+    with path.open("x") as file, path.with_suffix(".err").open("x") as errors:
         sampler = subprocess.Popen(
             ["nvidia-smi", f"--query-gpu={POWER_SAMPLE_FIELDS}", "--format=csv,noheader,nounits",
              f"--loop-ms={interval_ms}"],
-            stdout=file, stderr=subprocess.STDOUT,
+            stdout=file, stderr=errors,
         )
         try:
-            # Do not start the workload until the sampler has written a row, or the
-            # opening seconds of the run would go unwatched.
-            deadline = clock() + ready_timeout_s
-            while not path.read_text().strip():
-                if sampler.poll() is not None or clock() > deadline:
+            # Start the workload only after one complete, valid sample, or the
+            # opening of the run would go unwatched.
+            deadline = now() + timedelta(seconds=ready_timeout_s)
+            while not complete_lines(path):
+                if sampler.poll() is not None or now() > deadline:
                     raise RuntimeError("power sampler produced no sample before the workload")
-                time.sleep(0.05)
+                sleep(0.05)
+            parse_power_sample(complete_lines(path)[0])
+            window["start"] = now()
             yield
-            # A sampler that died mid-run leaves an unwatched gap that the CSV
-            # alone cannot show.
-            if sampler.poll() is not None:
-                raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
+            window["end"] = now()
+            # A sample stamped after the workload proves the sampler was still
+            # sampling at the end; a live but stalled sampler never writes one.
+            deadline = window["end"] + timedelta(milliseconds=3 * interval_ms) + timedelta(seconds=2)
+            while True:
+                lines = complete_lines(path)
+                if lines and parse_power_sample(lines[-1])[0] >= window["end"]:
+                    break
+                if sampler.poll() is not None:
+                    raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
+                if now() > deadline:
+                    raise RuntimeError("power sampler stalled: no sample after the workload ended")
+                sleep(0.05)
         finally:
             if sampler.poll() is None:
                 sampler.terminate()
             sampler.wait(timeout=15)
 
 
-def power_sample_errors(path, expected_power_w):
-    rows = list(csv.reader(path.read_text().splitlines(), skipinitialspace=True))
-    if not rows:
+def power_sample_errors(path, expected_power_w, window=None, interval_ms=POWER_SAMPLE_INTERVAL_MS):
+    if not path.exists():
         return ["no in-run power samples"]
-    limits = []
-    for row in rows:
-        try:
-            limits.append(float(row[1]))
-        except (IndexError, ValueError):
-            return [f"unreadable in-run power sample: {','.join(row)}"]
-    highest = max(limits)
-    if any(limit != expected_power_w for limit in limits):
-        return [f"in-run power limit left {expected_power_w:g} W (max {highest:g} W)"]
-    return []
+    try:
+        samples = [parse_power_sample(line) for line in complete_lines(path)]
+    except ValueError as error:
+        return [str(error)]
+    if not samples:
+        return ["no in-run power samples"]
+    errors = []
+    highest = max(limit for _, limit in samples)
+    if any(limit != expected_power_w for _, limit in samples):
+        errors.append(f"in-run power limit left {expected_power_w:g} W (max {highest:g} W)")
+    if window is not None:
+        if "start" not in window or "end" not in window:
+            errors.append("power sampling did not span the workload")
+            return errors
+        stamps = [stamp for stamp, _ in samples]
+        if stamps[0] > window["start"] or stamps[-1] < window["end"]:
+            errors.append("power samples do not cover the whole workload")
+        gaps = [(b - a).total_seconds() * 1000 for a, b in zip(stamps, stamps[1:])]
+        if gaps and max(gaps) > 3 * interval_ms:
+            errors.append(f"power samples have a {max(gaps):.0f} ms gap (limit {3 * interval_ms} ms)")
+    return errors
 
 
 def verify_preregistration(path, commit):
@@ -257,14 +306,15 @@ def run_workload(args):
         if not errors:
             power_path = directory / "power.csv"
             metadata["power_samples"] = power_path.name
+            window = {}
             try:
-                with power_sampler(power_path), (directory / "workload.log").open("x") as log:
+                with power_sampler(power_path, window), (directory / "workload.log").open("x") as log:
                     subprocess.run(
                         args.command, check=True, stdout=log, stderr=subprocess.STDOUT,
                         env={**os.environ, "BELLOWS_SAMPLES": str(raw_path.resolve())},
                     )
             finally:
-                errors.extend(f"run: {error}" for error in power_sample_errors(power_path, args.power_w))
+                errors.extend(f"run: {error}" for error in power_sample_errors(power_path, args.power_w, window))
             metadata["metrics"] = summarize(raw_path, args.n, args.warmup)
     except (Exception, KeyboardInterrupt) as error:
         errors.append(f"workload: {type(error).__name__}: {error}")

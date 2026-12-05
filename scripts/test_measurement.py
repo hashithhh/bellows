@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -27,11 +28,24 @@ def fixture_environment(directory, online="1", limit="60.00", processes=""):
     return measurement.capture_environment(query=fake_query, supplies=directory)
 
 
+T0 = datetime(2026, 12, 5, 13, 0, 0)
+
+
+def stamped(*limits, step_ms=200):
+    """CSV rows in nvidia-smi's format, step_ms apart from T0."""
+    return "".join(
+        f"{(T0 + timedelta(milliseconds=step_ms * i)).strftime(measurement.NVSMI_TIME)[:-3]}, {limit:.2f}, 40.0\n"
+        for i, limit in enumerate(limits)
+    )
+
+
 def fake_sampler(rows):
     @contextmanager
-    def sampler(path):
+    def sampler(path, window):
         path.write_text(rows)
+        window["start"] = T0 + timedelta(milliseconds=50)
         yield
+        window["end"] = T0 + timedelta(milliseconds=150)
     return sampler
 
 
@@ -146,7 +160,7 @@ class MeasurementTests(unittest.TestCase):
                     patch.object(measurement, "capture_environment", return_value=snapshot),
                     patch.object(measurement, "verify_preregistration"),
                     patch.object(measurement, "dynamic_boost_active", return_value=False),
-                    patch.object(measurement, "power_sampler", fake_sampler("t, 60.00, 41.2\n")),
+                    patch.object(measurement, "power_sampler", fake_sampler(stamped(60, 60))),
                     patch.dict(sys.modules, torch=Namespace(__version__="fixture", version=Namespace(cuda="13.2"))),
                 ):
                     self.assertEqual(measurement.run_workload(args), 1)
@@ -162,69 +176,91 @@ class MeasurementTests(unittest.TestCase):
     def test_in_run_power_samples_catch_dynamic_boost(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / "power.csv"
-            path.write_text("t0, 60.00, 2.3\nt1, 60.00, 59.8\n")
+            path.write_text(stamped(60, 60))
             self.assertEqual(measurement.power_sample_errors(path, 60), [])
             # Shape of the 2026-12-05 load test: idle at 60 W, Boost lifts it mid-run.
-            path.write_text("t0, 60.00, 2.3\nt1, 70.01, 71.0\nt2, 75.00, 75.6\nt3, 60.00, 9.6\n")
+            path.write_text(stamped(60, 70.01, 75, 60))
             self.assertEqual(measurement.power_sample_errors(path, 60),
                              ["in-run power limit left 60 W (max 75 W)"])
             path.write_text("")
             self.assertEqual(measurement.power_sample_errors(path, 60), ["no in-run power samples"])
-            path.write_text("t0, [N/A], 2.3\n")
-            self.assertTrue(measurement.power_sample_errors(path, 60)[0].startswith("unreadable"))
+            for bad in ["t0, 60.00, 2.3\n", "2026/12/05 13:00:00.000, [N/A], 2.3\n", "NVML error\n"]:
+                path.write_text(bad)
+                self.assertTrue(measurement.power_sample_errors(path, 60)[0].startswith("unreadable"), bad)
+            # A partial last row is ignored, not misread.
+            path.write_text(stamped(60) + "2026/12/05 13:00")
+            self.assertEqual(measurement.power_sample_errors(path, 60), [])
+
+    def test_power_samples_must_cover_the_workload_without_gaps(self):
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "power.csv"
+            window = {"start": T0 + timedelta(milliseconds=100), "end": T0 + timedelta(seconds=3)}
+            path.write_text(stamped(*[60] * 17))  # T0 .. T0+3.2 s every 200 ms
+            self.assertEqual(measurement.power_sample_errors(path, 60, window), [])
+            # One sample then silence: the stalled-but-alive sampler found in review.
+            path.write_text(stamped(60))
+            self.assertIn("power samples do not cover the whole workload",
+                          measurement.power_sample_errors(path, 60, window))
+            path.write_text(stamped(60, 60, step_ms=3200))  # covers both ends, 3.2 s apart
+            errors = measurement.power_sample_errors(path, 60, window)
+            self.assertTrue(any("gap" in error for error in errors), errors)
+            self.assertEqual(measurement.power_sample_errors(path, 60, {}),
+                             ["power sampling did not span the workload"])
 
     def test_dynamic_boost_probe_requires_a_known_state(self):
         calls = []
 
-        def fake_run(stdout, code):
+        def fake_run(stdout, code, stderr=""):
             def run(args, capture_output, text, timeout):
                 calls.append(args)
-                return subprocess.CompletedProcess(args, code, stdout=stdout)
+                return subprocess.CompletedProcess(args, code, stdout=stdout, stderr=stderr)
             return run
 
         self.assertTrue(measurement.dynamic_boost_active(run=fake_run("active\n", 0)))
         self.assertFalse(measurement.dynamic_boost_active(run=fake_run("inactive\n", 3)))
         self.assertFalse(measurement.dynamic_boost_active(run=fake_run("failed\n", 3)))
-        for stdout in ["", "unknown\n", "activating\n"]:
+        for stdout, code, stderr in [("", 4, ""), ("unknown\n", 4, ""), ("activating\n", 3, ""),
+                                     ("inactive\n", 1, "Failed to connect to bus"), ("active\n", 1, "")]:
             with self.assertRaisesRegex(ValueError, "indeterminate"):
-                measurement.dynamic_boost_active(run=fake_run(stdout, 4))
+                measurement.dynamic_boost_active(run=fake_run(stdout, code, stderr))
         self.assertEqual(calls[0], ["systemctl", "is-active", "nvidia-powerd"])
 
     def test_power_sampler_lifecycle(self):
+        row = "date '+%Y/%m/%d %H:%M:%S.%N' | cut -c1-23 | sed 's/$/, 60.00, 40.0/'"
         scripts = {
-            "steady": "while true; do echo 't, 60.00, 40'; sleep 0.05; done",
-            "dies": "echo 't, 60.00, 40'; exit 0",
-            "silent": "exit 1",
+            "steady": (f"while true; do {row}; sleep 0.05; done", None),
+            "dies": (f"{row}; exit 0", "exited early"),
+            "silent": ("exit 1", "no sample"),
+            "stalls": (f"{row}; sleep 30", "stalled"),
+            "stderr only": ("echo 'NVML: driver not loaded' >&2; sleep 30", "no sample"),
+            "garbage": ("echo 'Unknown Error'; sleep 30", "unreadable"),
         }
-        for name, body in scripts.items():
-            with TemporaryDirectory() as temporary:
+        for name, (body, failure) in scripts.items():
+            with self.subTest(name), TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 fake = root / "nvidia-smi"
                 fake.write_text(f"#!/bin/sh\n{body}\n")
                 fake.chmod(0o755)
                 csv_path = root / "power.csv"
+                window = {}
                 with patch.dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"):
                     def run():
-                        with measurement.power_sampler(csv_path, ready_timeout_s=2):
+                        with measurement.power_sampler(csv_path, window, interval_ms=50, ready_timeout_s=1):
                             import time
                             time.sleep(0.3)
-                    if name == "steady":
+                    if failure is None:
                         run()
-                        self.assertEqual(measurement.power_sample_errors(csv_path, 60), [])
-                        self.assertGreater(len(csv_path.read_text().splitlines()), 1)
-                    elif name == "dies":
-                        with self.assertRaisesRegex(RuntimeError, "exited early"):
-                            run()
+                        self.assertEqual(measurement.power_sample_errors(csv_path, 60, window, 50), [])
                     else:
-                        with self.assertRaisesRegex(RuntimeError, "no sample"):
+                        with self.assertRaisesRegex((RuntimeError, ValueError), failure):
                             run()
 
     def test_run_is_invalid_and_workload_skipped_when_boost_active_or_limit_moves(self):
         from argparse import Namespace
 
         for boost, rows, reason in [
-            (True, "t, 60.00, 1\n", "start: nvidia-powerd is active"),
-            (False, "t, 60.00, 1\nt, 75.00, 75\n", "run: in-run power limit left 60 W (max 75 W)"),
+            (True, stamped(60, 60), "start: nvidia-powerd is active"),
+            (False, stamped(60, 75), "run: in-run power limit left 60 W (max 75 W)"),
         ]:
             with TemporaryDirectory() as temporary:
                 root = Path(temporary)
