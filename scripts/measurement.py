@@ -20,6 +20,7 @@ import platform
 import re
 import subprocess
 import sys
+import time
 
 
 LOCK_PATH = Path("/tmp/bellows-gpu.lock")
@@ -96,11 +97,18 @@ def environment_errors(snapshot, expected_power_w):
 def dynamic_boost_active(run=subprocess.run):
     # nvidia-powerd raises the enforced limit only under load (seen 60 -> 75 W on
     # 2026-12-05), so idle start/end snapshots cannot catch it on their own.
-    return run(["systemctl", "is-active", "--quiet", "nvidia-powerd"], timeout=15).returncode == 0
+    result = run(["systemctl", "is-active", "nvidia-powerd"], capture_output=True, text=True, timeout=15)
+    state = result.stdout.strip()
+    if state == "active":
+        return True
+    if state in {"inactive", "failed"}:
+        return False
+    # A failed query must not read as "Boost off".
+    raise ValueError(f"nvidia-powerd state is indeterminate: {state!r} (exit {result.returncode})")
 
 
 @contextmanager
-def power_sampler(path, interval_ms=POWER_SAMPLE_INTERVAL_MS):
+def power_sampler(path, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_timeout_s=10, clock=time.monotonic):
     with path.open("x") as file:
         sampler = subprocess.Popen(
             ["nvidia-smi", f"--query-gpu={POWER_SAMPLE_FIELDS}", "--format=csv,noheader,nounits",
@@ -108,9 +116,21 @@ def power_sampler(path, interval_ms=POWER_SAMPLE_INTERVAL_MS):
             stdout=file, stderr=subprocess.STDOUT,
         )
         try:
+            # Do not start the workload until the sampler has written a row, or the
+            # opening seconds of the run would go unwatched.
+            deadline = clock() + ready_timeout_s
+            while not path.read_text().strip():
+                if sampler.poll() is not None or clock() > deadline:
+                    raise RuntimeError("power sampler produced no sample before the workload")
+                time.sleep(0.05)
             yield
+            # A sampler that died mid-run leaves an unwatched gap that the CSV
+            # alone cannot show.
+            if sampler.poll() is not None:
+                raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
         finally:
-            sampler.terminate()
+            if sampler.poll() is None:
+                sampler.terminate()
             sampler.wait(timeout=15)
 
 
