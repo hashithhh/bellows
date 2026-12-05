@@ -1,0 +1,102 @@
+"""B1-strict at batch 1 on CPU (step 1.5): the real engine and server, judged by reference.py and
+the transformers oracle, on the lively tiny fp32 checkpoint (tests/conftest.py).
+
+This is the CPU half of step 1.5 and the EOS fallback of docs/prereg/B1.md §8(a): EOS is driven
+through the real engine-and-server stream, with an EOS id the tiny model is known to emit. It
+skips until the owner modules exist. The GPU run (pinned model, gate prompts) uses the
+same harness.
+"""
+
+import json
+
+import pytest
+from support import require_module
+
+torch = pytest.importorskip("torch")
+tf = pytest.importorskip("transformers")
+pytest.importorskip("safetensors")
+pytest.importorskip("httpx")
+pytest.importorskip("uvicorn")
+pytest.importorskip("fastapi")
+qwen3 = require_module("bellows.model.qwen3")
+reference = require_module("bellows.reference")
+engine_mod = require_module("bellows.engine")
+server_mod = require_module("bellows.server")
+import harness  # noqa: E402
+from fakes import IdCodec  # noqa: E402
+from support import TINY_CONFIG, serving  # noqa: E402
+
+CODEC = IdCodec()  # ids written as text, so any id sequence goes through the server unchanged
+
+
+@pytest.fixture(scope="module")
+def model(lively_checkpoint):
+    return qwen3.load(lively_checkpoint, dtype=torch.float32)
+
+
+@pytest.fixture(scope="module")
+def oracle_model(lively_checkpoint):
+    return tf.Qwen3ForCausalLM.from_pretrained(
+        str(lively_checkpoint), dtype=torch.float32, attn_implementation="eager"
+    ).eval()
+
+
+@pytest.fixture(scope="module")
+def prompts(lively_cases):
+    return [(f"cpu-{len(p)}", CODEC.decode(p)) for p, _ in lively_cases]
+
+
+@pytest.fixture(scope="module")
+def eos(lively_cases):
+    """(prompt name, EOS id): a token the oracle emits at step >= 4 of a prompt and not before,
+    so with EOS honoured that stream must stop there."""
+    for prompt, tokens in lively_cases:
+        for step in range(4, len(tokens)):
+            if tokens[step] not in tokens[:step]:
+                return f"cpu-{len(prompt)}", tokens[step]
+    pytest.fail("no usable EOS id in the lively cases")
+
+
+def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos):
+    n = len(lively_cases[0][1])
+    eos_prompt, eos_id = eos
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    r_score = harness.reference_judge(reference, model)
+    o_score = harness.logits_judge(harness.oracle_last_logits(oracle_model))
+    # B1.md §5 (D7): one process holds E (engine thread), R and O here, and the SDPA flags are
+    # process-wide, so one `math`-only setting and one read-back after the run cover all three.
+    # The environment record is taken here, after pytest imported torch; a counted run takes it
+    # in its entry point before `import torch` (D7 item 1(a)).
+    environment = harness.arithmetic_environment()
+    with (
+        sdpa_kernel(SDPBackend.MATH),
+        serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id}) as (base, _),
+    ):
+        result = harness.run_b1(
+            prompts,
+            base_url=base,
+            encode=CODEC.encode,
+            vocab_size=TINY_CONFIG["vocab_size"],
+            eos_ids={eos_id},
+            max_new_tokens=n,
+            r_score=r_score,
+            o_score=o_score,
+            r_greedy=lambda ids: reference.greedy(model, ids, n),
+            settings=None,  # read back after the run, below
+            timeout=5,  # per read; with the deadline, 7 prompts x 2 streams stay under the
+            deadline=10,  # mutant runner's 300 s even if every stream hangs or runs on
+        )
+        readback = harness.precision_settings(environment)
+    result["summary"] = harness.summarize(
+        result["prompts"], settings={party: readback for party in harness.PARTIES}
+    )
+    s = result["summary"]
+    assert s["verdict"] == "pass", s["failures"] + s["invalid"]
+    for c in harness.COMPARISONS:
+        assert s["comparisons"][c]["steps"] == len(prompts) * n
+    eos_rec = next(rec for rec in result["prompts"] if rec["prompt"] == eos_prompt)["eos"]
+    assert eos_rec["ok"] and eos_rec["first_eos_step"] is not None
+    assert eos_rec["got_reason"] == "eos"
+    assert s["eos_coverage"]["prompts_reaching_eos_under_r"] >= 1
+    json.dumps(result)

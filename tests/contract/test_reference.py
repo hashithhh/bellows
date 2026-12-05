@@ -4,6 +4,8 @@ The reference is B1's judge, so these tests check that it is what B1 assumes: no
 recompute, fp32, and agreement with transformers.
 """
 
+import math
+
 import pytest
 from support import TINY_CONFIG, TOL, require_module
 
@@ -182,6 +184,34 @@ def test_r9_tie_break_lowest_id():
     (s,) = reference.score(m, [1, 2], [7], top_k=2)
     assert s.top_ids == [3, 7]
     assert s.token == 7 and s.token_logit == 1.0
+
+
+def test_r10_all_finite_covers_the_whole_row(model, tiny_prompts, monkeypatch):
+    # Poison one entry of the logit row at a rank far below top_k, at one step only: B1 must see
+    # it (B1.md §3: a non-finite logit from R fails B1), though top_logits stay finite.
+    p, cont = tiny_prompts[1], [5, 6, 7, 8]
+    clean = reference.score(model, p, cont)
+    assert [s.all_finite for s in clean] == [True] * len(cont)
+    for poison in (float("-inf"), float("nan")):
+        real, calls = model.forward, []
+
+        def forward(input_ids, cache=None, *args, _real=real, _poison=poison, **kwargs):
+            out = _real(input_ids, cache, *args, **kwargs).clone()
+            calls.append(None)
+            if len(calls) == 3:  # step 2
+                row = out[-1]
+                # The lowest-ranked id that is not a candidate token, so token_logit stays finite.
+                low = next(int(i) for i in row.argsort() if int(i) not in cont)
+                assert low not in clean[2].top_ids
+                row[low] = _poison
+            return out
+
+        monkeypatch.setattr(model, "forward", forward)
+        scored = reference.score(model, p, cont)
+        monkeypatch.setattr(model, "forward", real)
+        assert [s.all_finite for s in scored] == [True, True, False, True], poison
+        if poison == float("-inf"):  # it stays below the top-k (a NaN sorts first, so it does not)
+            assert all(math.isfinite(v) for v in scored[2].top_logits)
 
 
 def test_e1_empty_prompt(model):

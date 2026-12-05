@@ -1,4 +1,4 @@
-"""Fixtures for the contract tests: a tiny Qwen3 checkpoint in the pinned file format.
+"""Shared fixtures (tests/contract/, tests/b1/): a tiny Qwen3 checkpoint in the pinned file format.
 
 torch and transformers are imported inside the fixtures, so collection never fails when they are
 absent; the tests that need them skip instead (CI stays green before R1 lands).

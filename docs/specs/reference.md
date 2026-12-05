@@ -24,6 +24,7 @@ class StepScore:
     token_logit: float         # the judge's logit for that token
     top_ids: list[int]         # the judge's top_k ids, best first; ties: lower id first
     top_logits: list[float]    # their logits, same order
+    all_finite: bool           # every logit at this position (the whole row) is finite
 ```
 
 `model` is anything with the `model/qwen3.py` forward interface
@@ -38,6 +39,9 @@ class StepScore:
 - `score`: for each `i`, the judge's view of step `i` given `prompt_ids + continuation[:i]`. This is
   the prefix-conditioned verification in B1.md §4, and B1-bf16 needs it for its margins
   (`top_logits[0] - token_logit`).
+- `all_finite` covers the whole vocabulary row, not only the values returned. B1 fails on a
+  non-finite logit from R (B1.md §3), and a `-inf` at a low rank never reaches `top_logits`.
+  *(Added 2026-12-05 after review of the B1 harness, which passed a lower-ranked `-inf`.)*
 - Both are pure: no state kept between calls, inputs not mutated.
 
 ## Invariants and the tests that hold them (`tests/contract/test_reference.py`)
@@ -53,6 +57,7 @@ class StepScore:
 | R7 | Lengths: exactly `max_new_tokens` tokens without EOS; `0` gives `[]` | `test_r7_lengths` |
 | R8 | Inputs are not mutated | `test_r8_inputs_not_mutated` |
 | R9 | Ties go to the lowest id, in `greedy` and in `top_ids` order | `test_r9_tie_break_lowest_id` |
+| R10 | `all_finite` is false exactly at the steps whose logit row holds a NaN or ±inf, even at a rank below `top_k` | `test_r10_all_finite_covers_the_whole_row` |
 
 The tests check that R3 is not a coin toss: the oracle's smallest greedy margin on the fixture
 prompts must be at least 100× the tolerance (measured 0.017 against 1e-5 on 2026-12-05), or the

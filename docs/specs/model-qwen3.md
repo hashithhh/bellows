@@ -98,7 +98,7 @@ an honest implementation misses by a hair, report the measured maximum differenc
 | F1 | `len(cache) + T > cache.max_len` | `ValueError`; cache length unchanged | `test_f1_cache_overflow` |
 | F2 | `input_ids` not 1-D, empty, not integer, or any id outside `[0, vocab_size)` | `ValueError` before any compute; cache unchanged | `test_f2_bad_input_ids` |
 | F3 | Config the module does not implement: `rope_scaling` not null, `use_sliding_window` true, `attention_bias` true | `ValueError` naming the key | `test_f3_unsupported_config` |
-| F4 | A tensor missing, of the wrong shape, or unexpected | `ValueError` naming the tensor (and both shapes for a mismatch) | `test_f4_checkpoint_mismatch` |
+| F4 | A tensor missing, of the wrong shape, or unexpected | `ValueError` naming the tensor (and both shapes for a mismatch) | `test_f4_missing_tensor`, `test_f4_wrong_shape`, `test_f4_unexpected_tensor` |
 | F5 | `dtype` other than float32 or bfloat16 | `ValueError` | `test_f5_bad_dtype` |
 
 Out of scope for Phase 1: batches of sequences, paged cache, sharded checkpoints, sampling, GPU
