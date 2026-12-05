@@ -22,20 +22,20 @@ pytest.importorskip("fastapi")
 qwen3 = require_module("bellows.model.qwen3")
 engine_mod = require_module("bellows.engine")
 server_mod = require_module("bellows.server")
-from fakes import ByteCodec, ScriptedModel  # noqa: E402  (needs torch, imported above)
+from fakes import ByteCodec, IdCodec, ScriptedModel  # noqa: E402  (needs torch, imported above)
 
 CODEC = ByteCodec()
 
 
 @contextmanager
-def serving(model, max_len=64, eos_ids=()):
+def serving(model, max_len=64, eos_ids=(), codec=CODEC):
     """Engine + app + uvicorn in a background thread; yields (base_url, engine)."""
     eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
     eng.start()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(server_mod.create_app(eng, CODEC), log_level="warning"))
+    server = uvicorn.Server(uvicorn.Config(server_mod.create_app(eng, codec), log_level="warning"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
     deadline = time.monotonic() + 15
@@ -76,20 +76,20 @@ def split(events):
 
 
 @pytest.fixture(scope="module")
-def model(tiny_checkpoint):
-    return qwen3.load(tiny_checkpoint, dtype=torch.float32)
+def lively(lively_checkpoint):
+    return qwen3.load(lively_checkpoint, dtype=torch.float32)
 
 
-def test_s1_stream_matches_oracle(model, oracle_tokens):
-    prompt = "Bellows streams token ids."
-    with serving(model) as (base, _):
+def test_s1_stream_matches_oracle(lively, lively_cases):
+    ids, expected = lively_cases[3]
+    prompt = IdCodec().decode(ids)  # the server must hand the engine exactly these ids
+    with serving(lively, codec=IdCodec()) as (base, _):
         status, ctype, _, events = generate(
             base, {"prompt": prompt, "max_new_tokens": 16, "ignore_eos": True}
         )
     assert status == 200 and ctype.startswith("text/event-stream")
     tokens, final = split(events)
-    ids = CODEC.encode(prompt)
-    assert [e["token_id"] for e in tokens] == oracle_tokens(ids, 16)
+    assert [e["token_id"] for e in tokens] == expected[:16]
     assert final["reason"] == "length" and final["num_tokens"] == 16
     assert final["prompt_token_ids"] == ids  # S6
     assert final["error"] is None

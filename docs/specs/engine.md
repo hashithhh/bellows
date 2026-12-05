@@ -82,8 +82,14 @@ then. That limit is stated here so nobody assumes otherwise.
 
 ## How the tests run
 
-They skip until `bellows.engine` and `bellows.model.qwen3` exist. Two models drive them: the tiny
+They skip until `bellows.engine` and `bellows.model.qwen3` exist. Two models drive them: a tiny
 fp32 checkpoint from `tests/contract/conftest.py` for correctness (E1, E4, E6), and a scripted
 fake model (`tests/contract/fakes.py`) that emits a chosen token sequence, optionally slowly or
 with an injected failure. The fake follows the model interface only, so it works with any engine
 that keeps to this spec.
+
+The correctness checkpoint has its projection weights scaled by 8 (`LIVELY_SCALE`). At the default
+initialisation the tiny model mostly repeats its last input token, and a token-level test passes
+for an engine that feeds the wrong token: measured 2026-12-05, such an engine passed every engine
+and server test. With the scaling, E1, E4, E6 and S1 catch it. Prompts are drawn until every
+greedy step has an oracle margin of at least 1e-3, so agreement is not luck at a near-tie.

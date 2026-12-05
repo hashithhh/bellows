@@ -35,6 +35,12 @@ def model(tiny_checkpoint):
     return qwen3.load(tiny_checkpoint, dtype=torch.float32)
 
 
+@pytest.fixture(scope="module")
+def lively(lively_checkpoint):
+    """For token-level checks: see LIVELY_SCALE in conftest.py."""
+    return qwen3.load(lively_checkpoint, dtype=torch.float32)
+
+
 def running(model, max_len=64, eos_ids=()):
     eng = engine_mod.Engine(model, max_len=max_len, eos_ids=eos_ids)
     eng.start()
@@ -48,11 +54,15 @@ def engine(model):
     eng.stop()
 
 
-def test_e1_tokens_match_oracle(engine, tiny_prompts, oracle_tokens):
-    for p in tiny_prompts:
-        tokens, done = drain(engine.submit(p, 16, ignore_eos=True))
-        assert tokens == oracle_tokens(p, 16)
-        assert done.reason == "length" and done.error is None
+def test_e1_tokens_match_oracle(lively, lively_cases):
+    eng = running(lively, max_len=128)  # up to 33 + 32 slots
+    try:
+        for prompt, expected in lively_cases:
+            tokens, done = drain(eng.submit(prompt, len(expected), ignore_eos=True))
+            assert tokens == expected
+            assert done.reason == "length" and done.error is None
+    finally:
+        eng.stop()
 
 
 def test_e2_eos_and_length():
@@ -87,19 +97,25 @@ def test_e3_one_thread_owns_the_model(model, tiny_prompts, monkeypatch):
     assert threading.get_ident() not in seen
 
 
-def test_e4_concurrent_submits_are_isolated(engine, tiny_prompts, oracle_tokens):
+def test_e4_concurrent_submits_are_isolated(lively, lively_cases):
     results = {}
+    eng = running(lively)
 
     def client(i, p):
-        results[i] = drain(engine.submit(p, 12, ignore_eos=True))[0]
+        results[i] = drain(eng.submit(p, 12, ignore_eos=True))[0]
 
-    threads = [threading.Thread(target=client, args=(i, p)) for i, p in enumerate(tiny_prompts)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join(TIMEOUT)
-    assert {i: results.get(i) for i in range(len(tiny_prompts))} == {
-        i: oracle_tokens(p, 12) for i, p in enumerate(tiny_prompts)
+    threads = [
+        threading.Thread(target=client, args=(i, p)) for i, (p, _) in enumerate(lively_cases)
+    ]
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(TIMEOUT)
+    finally:
+        eng.stop()
+    assert {i: results.get(i) for i in range(len(lively_cases))} == {
+        i: expected[:12] for i, (_, expected) in enumerate(lively_cases)
     }
 
 
@@ -116,14 +132,14 @@ def test_e5_error_is_per_request():
         eng.stop()
 
 
-def test_e6_cache_is_per_request(model, tiny_prompts, oracle_tokens):
-    eng = running(model, max_len=40)  # each request needs 36 of the 40 slots
+def test_e6_cache_is_per_request(lively, lively_cases):
+    prompt, expected = lively_cases[3]  # 17 tokens
+    eng = running(lively, max_len=40)  # each request needs 33 of the 40 slots
     try:
-        p = tiny_prompts[4]  # 20 tokens
         for _ in range(3):
-            tokens, done = drain(eng.submit(p, 16, ignore_eos=True))
+            tokens, done = drain(eng.submit(prompt, 16, ignore_eos=True))
             assert done.reason == "length", done
-            assert tokens == oracle_tokens(p, 16)
+            assert tokens == expected[:16]
     finally:
         eng.stop()
 

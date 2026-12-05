@@ -3,6 +3,7 @@
 ScriptedModel stands in for model/qwen3.py when a test needs to choose the tokens: EOS at a set
 step, a slow forward, a failure. ByteCodec stands in for the tokenizer: one id per UTF-8 byte, so
 every non-ASCII character is split across tokens, as the real byte-level BPE does for rare ones.
+IdCodec writes ids as text ("12 400 7"), so a test can send any id sequence through the server.
 """
 
 import time
@@ -66,3 +67,13 @@ class ByteCodec:
     def decode(self, ids):
         raw = b"".join(bytes([i]) if i < 256 else f"<{i}>".encode() for i in ids)
         return raw.decode("utf-8", errors="replace")
+
+
+class IdCodec:
+    """encode("12 400 7") -> [12, 400, 7]; decode is the inverse (one space before each id)."""
+
+    def encode(self, text):
+        return [int(x) for x in text.split()]
+
+    def decode(self, ids):
+        return "".join(f" {i}" for i in ids)
