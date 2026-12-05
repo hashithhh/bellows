@@ -142,22 +142,22 @@ def generate(model, ids_list, new_tokens, *, keep_rows, pad_id=PAD_ID):
 
 
 def all_candidates(model, config, *, keep_rows):
-    """Both runs over every batch size: {(run, batch): (tokens, rows, finite)} in prompt order."""
+    """Both runs over every batch size, one at a time, in prompt order:
+    yields ((run, batch), (tokens, rows, finite)). A generator, so the bf16 party holds one
+    batch size's logit rows in memory (about 0.6 GB at 128 steps), not all six."""
     import torch
 
     ids = config["prompt_ids"]
-    out = {}
     for run in range(1, config["runs"] + 1):
         for size in config["batch_sizes"]:
             parts = [generate(model, [ids[i] for i in chunk], config["new_tokens"],
                               keep_rows=keep_rows, pad_id=config["pad_id"])
                      for chunk in batches(len(ids), size)]
-            out[run, size] = (
+            yield (run, size), (
                 torch.cat([p[0] for p in parts]),
                 torch.cat([p[1] for p in parts]) if keep_rows else None,
                 torch.cat([p[2] for p in parts]),
             )
-    return out
 
 
 def read_config(arguments):
@@ -171,7 +171,7 @@ def bf16_candidates(arguments):
     config = read_config(arguments)
     model = load_model(config, "bfloat16", "sdpa")
     scratch = Path(config["scratch"])
-    for (run, size), (tokens, rows, finite) in all_candidates(model, config, keep_rows=True).items():
+    for (run, size), (tokens, rows, finite) in all_candidates(model, config, keep_rows=True):
         torch.save({"tokens": tokens, "rows": rows, "finite": finite},
                    scratch / f"bf16-run{run}-b{size}.pt")
     if config["device"] != "cpu":
@@ -223,7 +223,7 @@ def fp32_premise_and_judge(arguments):
     config = read_config(arguments)
     scratch = Path(config["scratch"])
     candidate = load_model(config, "float32", "sdpa")
-    premise = all_candidates(candidate, config, keep_rows=False)
+    premise = dict(all_candidates(candidate, config, keep_rows=False))
     del candidate
     if config["device"] != "cpu":
         torch.cuda.empty_cache()
