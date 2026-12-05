@@ -1,0 +1,1 @@
+{"model_dir": "/home/hashithhh/.cache/bellows-models/qwen3-0.6b-c1899de", "dtype": "bfloat16", "port": 34563, "max_len": 430, "eos_ids": [151643, 151645], "stop_file": "/home/hashithhh/projects/bellows-pt/results/b1-bf16-20261205/work/stop"}
