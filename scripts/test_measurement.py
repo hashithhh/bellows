@@ -173,18 +173,51 @@ class MeasurementTests(unittest.TestCase):
             path.write_text("t0, [N/A], 2.3\n")
             self.assertTrue(measurement.power_sample_errors(path, 60)[0].startswith("unreadable"))
 
-    def test_dynamic_boost_probe_uses_systemctl_exit_code(self):
+    def test_dynamic_boost_probe_requires_a_known_state(self):
         calls = []
 
-        def fake_run(code):
-            def run(args, timeout):
+        def fake_run(stdout, code):
+            def run(args, capture_output, text, timeout):
                 calls.append(args)
-                return subprocess.CompletedProcess(args, code)
+                return subprocess.CompletedProcess(args, code, stdout=stdout)
             return run
 
-        self.assertTrue(measurement.dynamic_boost_active(run=fake_run(0)))
-        self.assertFalse(measurement.dynamic_boost_active(run=fake_run(3)))
-        self.assertEqual(calls[0], ["systemctl", "is-active", "--quiet", "nvidia-powerd"])
+        self.assertTrue(measurement.dynamic_boost_active(run=fake_run("active\n", 0)))
+        self.assertFalse(measurement.dynamic_boost_active(run=fake_run("inactive\n", 3)))
+        self.assertFalse(measurement.dynamic_boost_active(run=fake_run("failed\n", 3)))
+        for stdout in ["", "unknown\n", "activating\n"]:
+            with self.assertRaisesRegex(ValueError, "indeterminate"):
+                measurement.dynamic_boost_active(run=fake_run(stdout, 4))
+        self.assertEqual(calls[0], ["systemctl", "is-active", "nvidia-powerd"])
+
+    def test_power_sampler_lifecycle(self):
+        scripts = {
+            "steady": "while true; do echo 't, 60.00, 40'; sleep 0.05; done",
+            "dies": "echo 't, 60.00, 40'; exit 0",
+            "silent": "exit 1",
+        }
+        for name, body in scripts.items():
+            with TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                fake = root / "nvidia-smi"
+                fake.write_text(f"#!/bin/sh\n{body}\n")
+                fake.chmod(0o755)
+                csv_path = root / "power.csv"
+                with patch.dict(os.environ, PATH=f"{root}:{os.environ['PATH']}"):
+                    def run():
+                        with measurement.power_sampler(csv_path, ready_timeout_s=2):
+                            import time
+                            time.sleep(0.3)
+                    if name == "steady":
+                        run()
+                        self.assertEqual(measurement.power_sample_errors(csv_path, 60), [])
+                        self.assertGreater(len(csv_path.read_text().splitlines()), 1)
+                    elif name == "dies":
+                        with self.assertRaisesRegex(RuntimeError, "exited early"):
+                            run()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "no sample"):
+                            run()
 
     def test_run_is_invalid_and_workload_skipped_when_boost_active_or_limit_moves(self):
         from argparse import Namespace
