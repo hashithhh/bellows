@@ -13,9 +13,9 @@ A judge is a function `(prompt_ids, continuation) -> list[Step]`: step i is scor
 `prompt_ids + continuation[:i]`, the candidate's own prefix. `reference_judge` wraps
 `reference.score`; `logits_judge(oracle_last_logits(hf_model))` is the oracle.
 
-In the bf16 tier, ε is never taken on its own: the run passes the committed calibration result
-(`load_calibration`), and the verdict is invalid unless that result is a valid attempt whose ε is
-the run's ε (B1.md §6 item 11, on cc/1.0-b1-prereg).
+In the bf16 tier, ε is never taken on its own: the run passes the calibration result as
+`load_calibration` reads it from its Git commit, and the verdict is invalid unless that result is
+a valid attempt whose ε is the run's ε (B1.md §6 item 11, on cc/1.0-b1-prereg).
 """
 
 import asyncio
@@ -25,7 +25,9 @@ import json
 import math
 import os
 import re
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from decimal import ROUND_FLOOR, Decimal, localcontext
 
 TOP_K = 5
@@ -188,8 +190,13 @@ def check_eps(eps):
 
 
 def epsilon_from_max(max_delta):
-    """B1.md §6 item 4: the smallest 2-significant-figure value strictly greater than max δ, as
-    the nearest float; 0 if max δ is 0. Exact decimal arithmetic on the float's own value."""
+    """B1.md §6 item 4: the smallest 2-significant-figure value whose float is strictly greater
+    than max δ; 0 if max δ is 0. So the case that set the maximum satisfies `m_i < ε` in floats.
+
+    Exact decimal arithmetic on the float's own value. The next 2-s.f. value above it can still
+    be the same float: the double 0.3 lies just below 3/10, so 0.30 rounds back to it. Then the
+    next candidate (0.31) is taken.
+    """
     if max_delta == 0:
         return 0.0
     with localcontext() as ctx:
@@ -197,7 +204,18 @@ def epsilon_from_max(max_delta):
         d = Decimal(max_delta)
         unit = Decimal(1).scaleb(d.adjusted() - 1)  # one step in the 2nd significant figure
         steps = (d / unit).to_integral_value(rounding=ROUND_FLOOR) + 1
+        while float(steps * unit) <= max_delta:
+            steps += 1
         return float(steps * unit)
+
+
+def _reject_constant(name):
+    raise ValueError(f"{name} is not JSON")
+
+
+def loads_strict(text):
+    """`json.loads` without the NaN, Infinity and -Infinity that Python's decoder accepts."""
+    return json.loads(text, parse_constant=_reject_constant)
 
 
 def step_problem(s):
@@ -296,6 +314,10 @@ def is_number(x):
     return type(x) in (int, float)
 
 
+def is_finite(x):
+    return is_number(x) and math.isfinite(x)  # 1e400 is valid JSON and decodes to inf
+
+
 def final_event_problem(event):
     """None if `event` is exactly the final event of the server contract, else the reason."""
     if set(event) != FINAL_KEYS:
@@ -314,10 +336,10 @@ def final_event_problem(event):
     if type(timing) is not dict or set(timing) != TIMING_KEYS:
         return f"final event timing is not an object with keys {sorted(TIMING_KEYS)}"
     first = timing["t_first_token"]
-    if not (is_number(timing["t_submit"]) and is_number(timing["t_done"])) or not (
-        first is None or is_number(first)
+    if not (is_finite(timing["t_submit"]) and is_finite(timing["t_done"])) or not (
+        first is None or is_finite(first)
     ):
-        return "final event timing values are not numbers"
+        return "final event timing values are not finite numbers"
     return None
 
 
@@ -354,7 +376,7 @@ class EventReader:
         if self.final is not None:
             self.fail("an event after the final event")
         try:
-            event = json.loads(line[len("data: ") :])
+            event = loads_strict(line[len("data: ") :])
         except (ValueError, RecursionError):  # deep nesting raises RecursionError
             self.fail("an event that is not JSON")
         if not isinstance(event, dict):
@@ -579,11 +601,61 @@ def policy_key(settings):
     return {k: settings.get(k) for k in (*PINNED, "sdp_enabled")}
 
 
-def load_calibration(path):
-    """A committed calibration result (B1.md §6 item 11), with its file name and sha256: the
-    `calibration` argument of `run_b1` and `summarize` in the bf16 tier."""
-    data = open(path, "rb").read()
-    return {"file": str(path), "sha256": hashlib.sha256(data).hexdigest(), "record": json.loads(data)}
+# Git runs with an environment of its own: an inherited GIT_DIR, GIT_WORK_TREE or replace object
+# must not decide which bytes count as the committed result.
+GIT_ENVIRONMENT = {
+    "PATH": os.defpath,
+    "LC_ALL": "C.UTF-8",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_NO_REPLACE_OBJECTS": "1",
+}
+SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # SHA-1 or SHA-256 object names
+
+
+def _git(repo, *args):
+    run = subprocess.run(["git", *args], cwd=repo, env=GIT_ENVIRONMENT, capture_output=True)
+    if run.returncode:
+        message = run.stderr.decode("utf-8", errors="replace").strip()
+        raise ValueError(f"git {' '.join(args)} exited {run.returncode}: {message}")
+    return run.stdout
+
+
+def load_calibration(path, *, repo, commit):
+    """The committed calibration result (B1.md §6 item 11, order step 3): the `calibration`
+    argument of `run_b1` and `summarize` in the bf16 tier.
+
+    The record is read from the Git blob at `commit:path`, never from a file alone. `commit` must
+    be a full object name and an ancestor of the checkout's HEAD, and the working copy at `path`
+    must equal that blob, so a result edited or never committed cannot load. NaN and Infinity
+    are refused. Returns {file, commit, blob, sha256, record}.
+    """
+    if type(commit) is not str or not SHA.fullmatch(commit):
+        raise ValueError(f"the calibration needs the full sha of its commit, got {commit!r}")
+    top = Path(_git(repo, "rev-parse", "--show-toplevel").decode().strip()).resolve()
+    full = (Path(repo).resolve() / path).resolve()
+    if not full.is_relative_to(top):
+        raise ValueError(f"{full} is outside the repository {top}")
+    relative = full.relative_to(top).as_posix()
+    _git(top, "cat-file", "-e", f"{commit}^{{commit}}")
+    if subprocess.run(
+        ["git", "merge-base", "--is-ancestor", commit, "HEAD"],
+        cwd=top,
+        env=GIT_ENVIRONMENT,
+        capture_output=True,
+    ).returncode:
+        raise ValueError(f"commit {commit} is not an ancestor of this checkout's HEAD")
+    blob = _git(top, "rev-parse", "--verify", f"{commit}:{relative}").decode().strip()
+    data = _git(top, "cat-file", "blob", blob)
+    if not full.is_file() or full.read_bytes() != data:
+        raise ValueError(f"{relative} in the working copy is not the blob committed at {commit}")
+    return {
+        "file": relative,
+        "commit": commit,
+        "blob": blob,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "record": loads_strict(data),
+    }
 
 
 def calibration_problems(calibration, eps):
@@ -593,9 +665,13 @@ def calibration_problems(calibration, eps):
     item 4's rounding of its maximum and the ε this run uses. Its "bf16" process must pass D7
     with one backend, and every other process as fp32.
     """
-    if type(calibration) is not dict or set(calibration) != {"file", "sha256", "record"}:
-        return ["the calibration is not a loaded result file (load_calibration)"]
+    envelope = {"file", "commit", "blob", "sha256", "record"}
+    if type(calibration) is not dict or set(calibration) != envelope:
+        return ["the calibration is not a committed result loaded by load_calibration"]
     out = []
+    for key in ("commit", "blob"):
+        if type(calibration[key]) is not str or not SHA.fullmatch(calibration[key]):
+            out.append(f"calibration {key} {calibration[key]!r} is not a full Git object name")
     digest = calibration["sha256"]
     if type(digest) is not str or not re.fullmatch(r"[0-9a-f]{64}", digest):
         out.append(f"calibration sha256 {digest!r} is not a sha256 hex digest")
@@ -631,7 +707,8 @@ def calibration_evidence(calibration):
         return calibration
     rec = calibration["record"]
     kept = ("valid", "invalid", "delta", "epsilon", "settings")
-    return {"file": calibration.get("file"), "sha256": calibration.get("sha256")} | {
+    provenance = ("file", "commit", "blob", "sha256")
+    return {k: calibration.get(k) for k in provenance} | {
         k: rec.get(k) for k in kept
     }
 

@@ -5,11 +5,16 @@ docs/prereg/B1.md to a case the harness must get right, including the counterexa
 """
 
 import base64
+import hashlib
 import json
 import math
+import os
+import random
+import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -50,7 +55,13 @@ def calibration(epsilon=EPS, max_delta=0.0951, **changes):
         "epsilon": epsilon,
         "settings": {"bf16": readback("mem_efficient"), "fp32": readback()},
     }
-    return {"file": "results/b1-calibration.json", "sha256": "ab" * 32, "record": record | changes}
+    return {
+        "file": "results/b1-calibration.json",
+        "commit": "c0" * 20,
+        "blob": "b1" * 20,
+        "sha256": "ab" * 32,
+        "record": record | changes,
+    }
 
 
 BF16 = FP32 | {"E": readback("mem_efficient")}
@@ -183,6 +194,8 @@ def test_read_events_accepts_the_contract():
 
 
 ONE = {"num_tokens": 1}
+TIMING = final_event(0)["timing"]
+OVERFLOW = ["data: " + json.dumps(final_event(0)).replace('"t_done": 0.5', '"t_done": 1e400'), ""]
 NO_TIMING = {k: v for k, v in final_event(1).items() if k != "timing"}
 
 
@@ -218,6 +231,11 @@ NO_TIMING = {k: v for k, v in final_event(1).items() if k != "timing"}
         (events(3, final={"reason": []}), "reason"),
         (events(3, final={"reason": {}}), "reason"),
         (events(3, final={"reason": 5}), "reason"),
+        # Review pass 4, finding 3: Python's decoder accepts NaN and Infinity, which are not JSON.
+        (events(3, final={"timing": TIMING | {"t_submit": math.nan}}), "not JSON"),
+        (events(3, final={"timing": TIMING | {"t_first_token": -math.inf}}), "not JSON"),
+        ([*token_line('{"token_id": 3, "text": "", "x": Infinity}'), *events(final=ONE)], "not JSON"),
+        (OVERFLOW, "timing"),  # 1e400 is valid JSON and decodes to inf
         (["data: " + "[" * 100_000, ""], "not JSON"),  # RecursionError, not ValueError
     ],
     ids=[
@@ -248,6 +266,10 @@ NO_TIMING = {k: v for k, v in final_event(1).items() if k != "timing"}
         "final-reason-list",
         "final-reason-object",
         "final-reason-int",
+        "final-timing-nan",
+        "final-timing-neg-infinity",
+        "token-infinity",
+        "final-timing-overflow",
         "deep-nesting",
     ],
 )
@@ -554,6 +576,11 @@ def test_review_probe_a_free_standing_epsilon_cannot_pass():
         (calibration() | {"sha256": None}, EPS),
         (calibration() | {"sha256": "not-a-digest"}, EPS),
         (calibration()["record"], EPS),  # the record without its file and sha256
+        # Review pass 4, finding 1: only an envelope bound to a commit and blob can supply ε.
+        ({k: v for k, v in calibration().items() if k != "commit"}, EPS),
+        ({k: v for k, v in calibration().items() if k != "blob"}, EPS),
+        (calibration() | {"commit": "c0ffee"}, EPS),  # not a full sha
+        (calibration() | {"blob": None}, EPS),
     ],
     ids=[
         "none",
@@ -576,6 +603,10 @@ def test_review_probe_a_free_standing_epsilon_cannot_pass():
         "sha256-missing",
         "sha256-malformed",
         "not-loaded",
+        "no-commit",
+        "no-blob",
+        "short-commit",
+        "blob-not-a-sha",
     ],
 )
 def test_bf16_tier_needs_a_valid_calibration_record(cal, eps):
@@ -606,6 +637,13 @@ def test_bf16_party_rules_still_hold_with_a_valid_record():
         (1.0, 1.1),
         (123.0, 130.0),
         (0.0, 0.0),  # max δ = 0 gives ε = 0: token identity
+        # Review pass 4, finding 2: the next 2 s.f. value, as a float, can equal max δ itself.
+        (0.3, 0.31),
+        (0.09, 0.091),
+        (0.24, 0.25),
+        (0.7, 0.71),
+        (1.2, 1.3),
+        (0.99, 1.0),  # across a decade: 0.99 is taken, so 1.0
     ],
 )
 def test_epsilon_from_max_rounds_strictly_up(max_delta, eps):
@@ -620,17 +658,110 @@ def test_the_summary_keeps_the_evidence():
     assert s["settings"]["E"]["environment"] == {}
     kept = s["calibration"]
     assert kept["sha256"] == "ab" * 32 and kept["file"] == "results/b1-calibration.json"
+    assert kept["commit"] == "c0" * 20 and kept["blob"] == "b1" * 20
     assert kept["epsilon"] == EPS and kept["delta"] == {"n": CALIBRATION_N, "max": 0.0951}
     assert kept["settings"]["bf16"]["sdp_enabled"]["mem_efficient"] is True
     json.dumps(s)
 
 
-def test_load_calibration_hashes_the_file(tmp_path):
-    path = tmp_path / "calibration.json"
-    path.write_bytes(json.dumps(calibration()["record"]).encode())
-    loaded = harness.load_calibration(path)
-    assert loaded["record"] == calibration()["record"] and loaded["file"] == str(path)
-    assert loaded["sha256"] == __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+def previous_candidate(eps):
+    """The 2-significant-figure value just below `eps` (itself one), as a Decimal."""
+    d = Decimal(repr(eps))
+    unit = Decimal(1).scaleb(d.adjusted() - 1)
+    steps = d / unit  # 10 to 99
+    return (steps - 1) * unit if steps > 10 else 99 * unit / 10
+
+
+def test_epsilon_is_the_smallest_2sf_float_strictly_above_the_max():
+    # B1.md §6 item 4: the calibration case itself must satisfy m_i < ε, in floats.
+    rng = random.Random(0)
+    maxima = [k / 1000 for k in range(1, 3000)] + [k / 100 for k in range(1, 1000)]
+    maxima += [rng.uniform(1e-6, 1e3) for _ in range(3000)]
+    for x in maxima:
+        eps = harness.epsilon_from_max(x)
+        assert eps > x, x
+        assert len(Decimal(repr(eps)).normalize().as_tuple().digits) <= 2, (x, eps)
+        assert float(previous_candidate(eps)) <= x, (x, eps)
+
+
+GIT_TEST_ENV = {
+    "PATH": os.defpath,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_AUTHOR_NAME": "Fixture",
+    "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+    "GIT_COMMITTER_NAME": "Fixture",
+    "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+}
+RESULT = "results/b1-calibration.json"
+
+
+def git(repo, *args):
+    run = subprocess.run(["git", *args], cwd=repo, env=GIT_TEST_ENV, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    return run.stdout.strip()
+
+
+@pytest.fixture
+def results_repo(tmp_path):
+    """A repository whose HEAD commits a valid calibration record: (repo, commit, bytes)."""
+    repo = tmp_path / "repo"
+    (repo / "results").mkdir(parents=True)
+    data = json.dumps(calibration()["record"], allow_nan=False).encode()
+    (repo / RESULT).write_bytes(data)
+    git(repo, "init", "-q")
+    git(repo, "add", RESULT)
+    git(repo, "commit", "-qm", "calibration result")
+    return repo, git(repo, "rev-parse", "HEAD"), data
+
+
+def test_load_calibration_reads_the_committed_blob(results_repo, tmp_path, monkeypatch):
+    repo, commit, data = results_repo
+    # An inherited GIT_DIR must not redirect the check to another repository.
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-the-results-repository"))
+    loaded = harness.load_calibration(RESULT, repo=repo, commit=commit)
+    assert loaded["record"] == calibration()["record"] and loaded["file"] == RESULT
+    assert loaded["commit"] == commit and loaded["blob"] == git(repo, "rev-parse", f"{commit}:{RESULT}")
+    assert loaded["sha256"] == hashlib.sha256(data).hexdigest()
+    assert harness.calibration_problems(loaded, EPS) == []
+    s = harness.summarize([clean_record(eps=EPS)], EPS, BF16, calibration=loaded)
+    assert s["verdict"] == "pass", s["invalid"]
+
+
+def test_review_probe_an_untracked_calibration_cannot_load(results_repo):
+    # Review pass 4, finding 1: an untracked record with an invented max δ of 10.5 and ε = 11
+    # loaded and validated.
+    repo, commit, _ = results_repo
+    invented = calibration(epsilon=11.0, max_delta=10.5)["record"]
+    (repo / "results/invented.json").write_text(json.dumps(invented))
+    assert harness.calibration_problems(calibration(epsilon=11.0, max_delta=10.5), 11.0) == []
+    with pytest.raises(ValueError):
+        harness.load_calibration("results/invented.json", repo=repo, commit=commit)
+
+
+@pytest.mark.parametrize("how", ["edited", "short-sha", "not-an-ancestor", "outside-repo", "nan"])
+def test_load_calibration_refuses_evidence_not_bound_to_a_commit(results_repo, tmp_path, how):
+    repo, commit, data = results_repo
+    path = RESULT
+    if how == "edited":  # the committed result was changed afterwards in the working copy
+        (repo / RESULT).write_bytes(data.replace(b"0.0951", b"0.0952"))
+    elif how == "short-sha":
+        commit = commit[:12]
+    elif how == "not-an-ancestor":  # a commit the run's checkout does not contain. Its blob
+        git(repo, "checkout", "-q", "-b", "side")  # equals the working copy, so only the
+        git(repo, "commit", "-q", "--allow-empty", "-m", "side")  # ancestry check can refuse it
+        commit = git(repo, "rev-parse", "HEAD")
+        git(repo, "checkout", "-q", "-")
+        git(repo, "branch", "-q", "-D", "side")  # unreachable now, but the object exists
+    elif how == "outside-repo":
+        path = tmp_path / "elsewhere.json"
+        path.write_bytes(data)
+    else:  # committed, but with a NaN, which is not JSON
+        (repo / RESULT).write_bytes(data.replace(b"0.0951", b"NaN"))
+        git(repo, "commit", "-qam", "nan result")
+        commit = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError):
+        harness.load_calibration(path, repo=repo, commit=commit)
 
 
 @pytest.mark.parametrize("compared,summarized", [(None, EPS), (EPS, None), (0.2, EPS)])
@@ -854,6 +985,19 @@ def test_stream_deadline_bounds_a_drip_without_a_line_end():
         error, took = timed_read(base, timeout=5, deadline=0.5)
     assert "deadline" in error.reason and took < 2, (error.reason, took)
     assert error.wire.startswith(b"ddd")
+
+
+def test_stream_rejects_nan_and_keeps_its_bytes():
+    # Review pass 4, finding 3: a final event with t_submit NaN parsed as a normal final event.
+    lines = events(1, 2, 3, 4, final={"timing": TIMING | {"t_submit": math.nan}})
+
+    def respond(handler, body):
+        sse_head(handler)
+        write_lines(handler, lines)
+
+    with canned_server(respond) as base:
+        error, _ = timed_read(base, timeout=5, deadline=5)
+    assert "not JSON" in error.reason and b"NaN" in error.wire and error.wire == wire(lines)
 
 
 def test_stream_keeps_the_bytes_of_a_partial_line():
