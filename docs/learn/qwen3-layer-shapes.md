@@ -116,9 +116,16 @@ projection, and `down_proj` maps 3,072 back to 1,024 [hf:76-82]. None of the thr
 
 The checkpoint still stores **both** tensors, each [151936, 1024] [hdr]. I compared the first
 8 MiB and the last 8 MiB of their raw bytes (each tensor is 311,164,928 bytes), and they were
-identical [m]. I did not compare the middle: **not verified**. Check equality once, in full, when
-you load. If they differed, a model that reads `lm_head.weight` and an oracle that ties it would
-compute different logits, and B1 would fail.
+identical [m]. I did not compare the middle: **not verified**.
+
+What the oracle does with two stored tensors: transformers ties them only if they are equal. If
+both are in the checkpoint and differ, it logs that it "will NOT tie them" and keeps each tensor
+as stored, so its output head is the stored `lm_head.weight` [mu:2566-2587]. Bellows' model
+contract says the same: use the stored `lm_head.weight` when the file has one (docs/specs/
+model-qwen3.md, Semantics). So if the two tensors differ, the oracle and a loader that keeps to
+the contract still agree. A loader that ties them anyway, using the embedding as the head, would
+disagree with the oracle, and B1's R-by-O comparison would catch it. *(Corrected 2026-12-05 after
+review: an earlier version said the oracle would tie two differing tensors.)*
 
 The duplicate also explains the name. 751,632,384 − 151,936 × 1,024 = 596,049,920 parameters
 without the second copy, which is the "0.6B" [hdr, arithmetic].
@@ -139,6 +146,8 @@ Context length: the report says 32K for 0.6B [q3 Table 1], but `max_position_emb
 - **[hf:N]** transformers v5.26.0, tag commit `29794f6f32e02c53c7ef47e0435fe51e5dd569cb`,
   `src/transformers/models/qwen3/modeling_qwen3.py`, line N. The installed copy is byte-identical
   to the file at that commit (`cmp`).
+- **[mu:N]** transformers v5.26.0 at the same tag commit, `src/transformers/modeling_utils.py`,
+  line N (`tie_weights`). Fetched at the tag and byte-identical to the installed copy (`cmp`).
 - **[q3]** Qwen Team, *Qwen3 Technical Report*, arXiv:2505.09388v1: §2 (architecture, tokenizer),
   Table 1, §3.2 (RoPE base).
 - **[gqa]** Ainslie et al., *GQA: Training Generalized Multi-Query Transformer Models from
@@ -155,7 +164,8 @@ Context length: the report says 32K for 0.6B [q3 Table 1], but `max_position_emb
 2. Which KV head does query head 11 read? Why does the tiny test config (4 query heads, 2 KV heads)
    make "tile instead of interleave" a visible bug, when 1 KV head would hide it?
 3. Where does QK-norm sit relative to RoPE, and over which dimension does it normalise?
-4. The checkpoint stores both `lm_head.weight` and `embed_tokens.weight`. What do you check at load
-   time, and what happens in B1 if they differ?
+4. The checkpoint stores both `lm_head.weight` and `embed_tokens.weight`. Which one does the oracle
+   use as its output head if they differ, and which B1 comparison catches a loader that ties them
+   anyway?
 5. In a bf16 forward, name two places where transformers computes in fp32 anyway, and one where it
    rounds to bf16 before the result is used.

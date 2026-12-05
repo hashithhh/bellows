@@ -18,8 +18,9 @@ Pins used throughout:
 - httpx 0.29.0 at `c894c553dbbc6ecc25843d9ea8159a1e826f01d3`.
 - torch 2.15.0 and tokenizers 0.23.3.
 
-Some citations point at files on unmerged branches (`cc/1.0`, `cc/1.2`, `cc/1.3`). Their line
-numbers are those branches' line numbers.
+Citations of `cc/1.2` and `cc/1.3` files point at commits now on `main` (merged at `8bdac56` and
+`385dcfc`). `docs/prereg/B1.md` is still on the unmerged `cc/1.0`; its line and section numbers
+are that branch's.
 
 Written on 2026-12-05 (backlog C3). Backlog item X9 is meant to re-check every claim at
 its source.

@@ -44,13 +44,17 @@ For scale, the weights:
 The GPU reports 6,141 MiB in total [m]. I did not measure what the CUDA context, the allocator and
 the activations take: **not measured here**.
 
-## What a decode step reads
-At batch 1, a decode step uses every layer weight once and the whole `lm_head` once. From the
-embedding it uses one row. That is about 596 M parameters: 1.11 GiB in bf16. Attention also reads
-the whole cache, n × 112 KiB in bf16 for n cached tokens [hf:190 (attention matmul); arithmetic].
+## What a decode step touches (logical bytes)
+At batch 1, a decode step uses every layer weight once and the whole output head once. From the
+input embedding it looks up one row. That is about 596 M parameters: 1.11 GiB in bf16. Tying the
+head to the embedding changes how much is *stored* (one copy instead of two), not what a step
+uses: either way the step reads the full head and one input row. Attention also uses the whole
+cache, n × 112 KiB in bf16 for n cached tokens [hf:190 (attention matmul); arithmetic].
 
-The weight reads do not depend on n. The cache reads grow linearly with it. They are equal at
-n ≈ 10,400 tokens in bf16 (1.11 GiB ÷ 112 KiB).
+These are logical bytes touched, counted from tensor sizes: what the maths needs, not measured
+memory traffic. Caches, kernel fusion and re-reads change the real traffic. The weight bytes do
+not depend on n, and the cache bytes grow linearly with it. The two counts are equal at
+n ≈ 10,400 tokens in bf16 (1.11 GiB ÷ 112 KiB) [arithmetic].
 
 Whether bytes read are what sets the step time on this GPU is a measurement for steps 1.4 and
 later, not something this note can claim.
@@ -60,8 +64,13 @@ transformers grows its cache with `torch.cat` at every step [cache:136-137]. `to
 tensor in new storage [m]. So each decode step copies the entire cache so far, and the total
 copying grows with the square of the length.
 
-Example: 512 new tokens after a 512-token prompt, bf16 cache. The steps copy caches of 513 to
-1,024 tokens: 393,472 token-entries in total, × 112 KiB = 42.0 GiB of copying [arithmetic]. The
+Example: 512 new tokens after a 512-token prompt, bf16 cache. The steps write caches of 513 to
+1,024 tokens: 393,472 token-entries in total, × 112 KiB = 42.03 GiB of output written. To write
+them, each `cat` also reads the previous cache (512 to 1,023 tokens: 392,960 entries, 41.97 GiB)
+and the new entry (512 × 112 KiB = 56 MiB). So the growth alone moves about 84.06 GiB, read plus
+written, before attention reads the cache at all. These are logical byte counts
+[arithmetic], not measured traffic. *(Corrected 2026-12-05 after review: an earlier
+version called the 42.0 GiB output "copying" and left out the reads.)* The
 Phase 1 engine contract gives the engine a `max_len` and a fresh cache per request [spec-eng
 line 16, E6]. How to lay out that cache is the owner's design. The contract does not dictate it.
 
@@ -89,7 +98,7 @@ Bellows' block size (ADR-011) and its gather + SDPA plan (ADR-012) belong to tha
 - **[pa]** Kwon et al., *Efficient Memory Management for Large Language Model Serving with
   PagedAttention*, arXiv:2309.06180, abstract.
 - **[adr]** Vault note "Bellows - Decisions": ADR-011 and ADR-012.
-- **[spec-eng]** `docs/specs/engine.md` on branch `cc/1.3-spec-engine-server` at `6044c0f`: line 16
+- **[spec-eng]** `docs/specs/engine.md` at `6044c0f`, on `main` since merge `385dcfc`: line 16
   and invariant E6.
 - **[m]** Measured in this session: storage pointers before and after `torch.cat` (torch 2.15.0+cpu),
   and `nvidia-smi --query-gpu=memory.total` (a query, with no GPU compute).
@@ -103,5 +112,6 @@ Bellows' block size (ADR-011) and its gather + SDPA plan (ADR-012) belong to tha
    token's query and key?
 4. transformers grows its cache with `torch.cat`. What does one decode step copy, and how does the
    total copying grow with the generation length?
-5. At batch 1 with a bf16 cache, roughly how long must the context be before a decode step reads as
-   many bytes of cache as of weights? Which assumption about the embedding matrix did you make?
+5. At batch 1 with a bf16 cache, roughly how long must the context be before a decode step touches
+   as many bytes of cache as of weights? Why does tying the head to the embedding not change that
+   number, and why is it a count of logical bytes rather than of memory traffic?

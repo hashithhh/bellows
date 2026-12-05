@@ -28,13 +28,16 @@ Measured with torch 2.15 [m]:
 | bf16 | 16 | 7.81e-3 (2⁻⁷) | 3.39e38 | 1.18e-38 |
 | fp16 | 16 | 9.77e-4 (2⁻¹⁰) | 65,504 | 6.10e-5 |
 
-bf16 has the same range as fp32, but its eps is 2¹⁶ = 65,536 times larger. fp16 has finer
-spacing than bf16 and a far smaller range.
+bf16 and fp32 share the range of *normal* numbers: the smallest normal is the same, and the
+largest finite values differ only slightly. Below that range they differ: the smallest positive
+subnormal is 9.18e-41 in bf16 and 1.40e-45 in fp32 [m]. For normal values with the same exponent,
+bf16's spacing (and its eps) is 2¹⁶ = 65,536 times larger. fp16 has finer spacing than bf16 and a
+far smaller range.
 
 The checkpoint is stored in bf16 [hdr; cfg `torch_dtype`]. Every bf16 value survives a round trip
 through fp32 unchanged: I checked all 65,282 non-NaN bf16 bit patterns [m]. So an fp32 reference
-computes with exactly the trained weights. What it rounds are the intermediate results, and at the
-same magnitude it rounds them 2¹⁶ times more finely than bf16 would. fp64 would be finer still.
+computes with exactly the trained weights. What it rounds are the intermediate results. For a
+normal value, each rounding is 2¹⁶ times finer than bf16's at the same magnitude. fp64 would be finer still.
 ADR-008 chose fp32 for the strict tier [adr]: that is a decision, not a limit of the hardware.
 
 ## fp32 is still not exact, so B1 compares tokens, not logits
@@ -50,9 +53,13 @@ correct.
 
 That is why B1-strict compares the **argmax token** at each step, not the logits [adr; b1 §5]. It
 can still fail for a correct engine when the top two logits are nearly tied. The closer they are,
-the smaller the rounding difference that can swap them, and fp32 makes those differences about 2¹⁶
-times smaller than bf16 does [m]. The bf16 tier exists for exactly this case: it allows a swap
-only below a margin fixed in advance [adr].
+the smaller the rounding difference that can swap them. fp32 rounds each step more finely, but
+2¹⁶ is the ratio for one rounding, not for the logits. How far two correct forward paths end up
+apart depends on the model, the kernels and the order of operations, and no fixed ratio predicts
+it. B1 measures it instead: the calibration run records the smallest fp32 margins and any fp32
+divergence before the gate runs [b1 §6]. The bf16 tier exists for the near-tie case: it allows a
+swap only below a margin fixed in advance [adr]. *(Corrected 2026-12-05 after review: an
+earlier version applied the 2¹⁶ spacing ratio to end-to-end logit differences.)*
 
 ## Three switches that quietly change the arithmetic
 1. **TF32.** On NVIDIA Ampere and later GPUs, PyTorch can run fp32 matmuls on TF32 tensor cores.
@@ -81,9 +88,10 @@ acceptable.
 
 ## Sources (all opened 2026-12-05)
 - **[adr]** Vault note "Bellows - Decisions": ADR-007 and ADR-008, accepted 2026-12-05.
-- **[b1]** `docs/prereg/B1.md` on branch `cc/1.0-b1-prereg` at `c937aaf`: §3 parties, §5 tiers and
-  TF32 rule. Not on main; the pre-registration awaits sign-off.
-- **[spec-ref]** `docs/specs/reference.md` on branch `cc/1.2-spec-model-reference` at `ae8a13e`,
+- **[b1]** `docs/prereg/B1.md` on branch `cc/1.0-b1-prereg` at `6e5d55b`: §3 parties, §5 tiers and
+  arithmetic policy (TF32 included), §6 calibration. Not on main; the pre-registration awaits
+  sign-off.
+- **[spec-ref]** `docs/specs/reference.md` at `ae8a13e`, on `main` since merge `8bdac56`,
   invariant R2.
 - **[pt]** PyTorch 2.15 documentation, "Numerical accuracy": introduction, batched and slice
   computations, TF32, reduced-precision reduction for FP16/BF16 GEMMs and in SDPA.
@@ -91,7 +99,8 @@ acceptable.
   `src/transformers/models/qwen3/modeling_qwen3.py`, line N (installed copy byte-identical to it).
 - **[cfg] / [hdr]** `config.json` and the `model.safetensors` header of Qwen/Qwen3-0.6B at
   `c1899de289a04d12100db370d81485cdf75e47ca`.
-- **[m]** Measured in this session: `torch.finfo` with torch 2.15.0+cpu; a bf16 → fp32 → bf16
+- **[m]** Measured on 2026-12-05: `torch.finfo` with torch 2.15.0+cpu; the smallest positive
+  subnormal of each dtype, read as the value of bit pattern 1; a bf16 → fp32 → bf16
   round trip over all 65,536 bit patterns; `nvidia-smi --query-gpu=name,compute_cap` (a query,
   with no GPU compute).
 

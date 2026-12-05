@@ -6,8 +6,10 @@ are defined at the end. Written on 2026-12-05.
 
 ## The problem: a forward pass blocks the event loop
 An asyncio event loop runs in one thread and runs every callback and Task in that thread. While
-one Task runs, no other Task in that thread can. A Task gives up the thread only at an `await`
-[py-dev]. Blocking, CPU-bound code called directly delays every other Task and all I/O for as long
+one Task runs, no other Task in that thread can. A Task can give up the thread only at an `await`
+[py-dev], and not every `await` gives it up: awaiting a future that is already done returns its
+result at once, without yielding [cpy-fut:286-292; m]. Only an `await` on something not yet done
+lets other Tasks run. Blocking, CPU-bound code called directly delays every other Task and all I/O for as long
 as it runs [py-dev].
 
 A forward pass of the model is that kind of call. ADR-009 says so: "a forward pass blocks the
@@ -43,12 +45,19 @@ design. In the validation of the tests on branch `cc/1.3`, a server that blocked
 waiting for the next event failed S4.
 
 ## Server-sent events: the format on the wire
-The WHATWG HTML Standard defines the `text/event-stream` format [whatwg §9.2.5-9.2.6]:
+The WHATWG HTML Standard defines the general `text/event-stream` format [whatwg §9.2.5-9.2.6]:
 - The stream is a sequence of lines.
 - A line that starts with a colon is a comment and is ignored.
-- Otherwise a line is `field: value`, with one space after the colon removed.
-- For the field `data`, the value is appended to the event's data buffer, followed by a newline.
-- A **blank line dispatches** the event.
+- A line with a colon is `field: value`, with one space after the colon removed. A non-empty line
+  with no colon is a field whose name is the whole line and whose value is empty.
+- For the field `data`, the value is appended to the event's data buffer, followed by a newline,
+  so one event may span several `data` lines.
+- A **blank line dispatches** the event. If the stream ends before that blank line, the incomplete
+  event is discarded, not dispatched.
+
+That is the general grammar. Bellows' server contract is narrower (below): exactly one `data`
+line per event, and no other fields. *(Corrected 2026-12-05 after review, which found the
+no-colon and end-of-stream rules missing.)*
 
 Some legacy proxy servers drop idle HTTP connections. To prevent that, authors can send a comment
 line every 15 seconds or so [whatwg §9.2.7].
@@ -56,8 +65,9 @@ line every 15 seconds or so [whatwg §9.2.7].
 Bellows' server contract sends each event as one `data: <json>` line followed by a blank line:
 token events first, then exactly one final event [spec-srv]. The token ids travel inside the JSON
 because B1 compares ids, not text [spec-srv]. The test client skips blank lines and comment lines
-(`tests/contract/test_server.py:63` on branch `cc/1.3`), so keep-alive comments do not break
-it.
+(`tests/contract/test_server.py:63` on `main`), so keep-alive comments do not break it. The B1
+harness accepts them too, but it rejects anything else the general grammar allows and the contract
+does not: a second `data` line in one event, other fields, or a last event with no blank line.
 
 ## Why the streaming tests run a real server
 httpx's in-process ASGI transport collects every body part before it returns a response. It
@@ -80,15 +90,19 @@ incomplete character. Whatever is left when the stream ends goes in the final ev
 - **[whatwg]** WHATWG HTML Living Standard, §9.2 Server-sent events: 9.2.5 *Parsing an event
   stream*, 9.2.6 *Interpreting an event stream*, 9.2.7 *Authoring notes*.
 - **[adr]** Vault note "Bellows - Decisions": ADR-009.
-- **[spec-srv]** `docs/specs/server.md` on branch `cc/1.3-spec-engine-server` at `6044c0f`: the HTTP
+- **[spec-srv]** `docs/specs/server.md` at `6044c0f`, on `main` since merge `385dcfc`: the HTTP
   contract, the text rule, S4 and "How the tests run".
-- **[spec-eng]** `docs/specs/engine.md` on the same branch: the interface and the Phase 1 scope.
+- **[spec-eng]** `docs/specs/engine.md` at the same commit: the interface and the Phase 1 scope.
 - **[httpx:N]** httpx 0.29.0, tag commit `c894c553dbbc6ecc25843d9ea8159a1e826f01d3`,
   `httpx/_transports/asgi.py`, line N. The installed copy is byte-identical to the tag (`cmp`).
+- **[cpy-fut:N]** CPython 3.12.16, `Lib/asyncio/futures.py`, line N (`Future.__await__`, the
+  pure-Python implementation). Opened in the installed interpreter. CPython normally uses the C
+  `_asyncio.Future`; the [m] probe below ran on that default.
 - **[q3]** Qwen Team, *Qwen3 Technical Report*, arXiv:2505.09388v1, §2 (tokenizer).
-- **[m]** Measured in this session with tokenizers 0.23.3 on the pinned `tokenizer.json` (Qwen/Qwen3-0.6B
+- **[m]** Measured on 2026-12-05 with tokenizers 0.23.3 on the pinned `tokenizer.json` (Qwen/Qwen3-0.6B
   at `c1899de289a04d12100db370d81485cdf75e47ca`), with `add_special_tokens=False` and
-  `skip_special_tokens=False`.
+  `skip_special_tokens=False`. Also, on Python 3.12.16: a Task that awaits an already-done future
+  continues before a Task scheduled earlier gets to run; `await asyncio.sleep(0)` lets it run.
 
 ## Self-check
 1. A handler awaits nothing while it runs a 200 ms forward pass. What happens to a `/health`
