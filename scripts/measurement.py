@@ -8,6 +8,7 @@ sample files and the child log are kept even if the attempt is invalid.
 """
 
 import argparse
+from contextlib import contextmanager
 import csv
 import fcntl
 import json
@@ -27,6 +28,8 @@ GPU_FIELDS = (
     "clocks.current.sm,clocks.current.memory,enforced.power.limit"
 )
 PROCESS_FIELDS = "pid,process_name,used_gpu_memory"
+POWER_SAMPLE_FIELDS = "timestamp,enforced.power.limit,power.draw.instant"
+POWER_SAMPLE_INTERVAL_MS = 500
 
 
 def require_gpu_lock():
@@ -88,6 +91,43 @@ def environment_errors(snapshot, expected_power_w):
     if snapshot["other_gpu_processes"]:
         errors.append("other GPU compute processes present")
     return errors
+
+
+def dynamic_boost_active(run=subprocess.run):
+    # nvidia-powerd raises the enforced limit only under load (seen 60 -> 75 W on
+    # 2026-12-05), so idle start/end snapshots cannot catch it on their own.
+    return run(["systemctl", "is-active", "--quiet", "nvidia-powerd"], timeout=15).returncode == 0
+
+
+@contextmanager
+def power_sampler(path, interval_ms=POWER_SAMPLE_INTERVAL_MS):
+    with path.open("x") as file:
+        sampler = subprocess.Popen(
+            ["nvidia-smi", f"--query-gpu={POWER_SAMPLE_FIELDS}", "--format=csv,noheader,nounits",
+             f"--loop-ms={interval_ms}"],
+            stdout=file, stderr=subprocess.STDOUT,
+        )
+        try:
+            yield
+        finally:
+            sampler.terminate()
+            sampler.wait(timeout=15)
+
+
+def power_sample_errors(path, expected_power_w):
+    rows = list(csv.reader(path.read_text().splitlines(), skipinitialspace=True))
+    if not rows:
+        return ["no in-run power samples"]
+    limits = []
+    for row in rows:
+        try:
+            limits.append(float(row[1]))
+        except (IndexError, ValueError):
+            return [f"unreadable in-run power sample: {','.join(row)}"]
+    highest = max(limits)
+    if any(limit != expected_power_w for limit in limits):
+        return [f"in-run power limit left {expected_power_w:g} W (max {highest:g} W)"]
+    return []
 
 
 def verify_preregistration(path, commit):
@@ -177,6 +217,7 @@ def run_workload(args):
         "environment_end": None,
         "metrics": {},
         "raw_samples": raw_path.name,
+        "power_samples": None,
     }
     errors = ["dirty Git checkout"] if dirty else []
     try:
@@ -184,6 +225,8 @@ def run_workload(args):
         errors.extend(f"start: {error}" for error in environment_errors(
             metadata["environment_start"], args.power_w
         ))
+        if dynamic_boost_active():
+            errors.append("start: nvidia-powerd is active (Dynamic Boost can raise the power limit)")
         verify_preregistration(args.prereg, args.prereg_sha)
         import torch
 
@@ -192,11 +235,16 @@ def run_workload(args):
         if not metadata["cuda"]:
             errors.append("PyTorch has no CUDA build")
         if not errors:
-            with (directory / "workload.log").open("x") as log:
-                subprocess.run(
-                    args.command, check=True, stdout=log, stderr=subprocess.STDOUT,
-                    env={**os.environ, "BELLOWS_SAMPLES": str(raw_path.resolve())},
-                )
+            power_path = directory / "power.csv"
+            metadata["power_samples"] = power_path.name
+            try:
+                with power_sampler(power_path), (directory / "workload.log").open("x") as log:
+                    subprocess.run(
+                        args.command, check=True, stdout=log, stderr=subprocess.STDOUT,
+                        env={**os.environ, "BELLOWS_SAMPLES": str(raw_path.resolve())},
+                    )
+            finally:
+                errors.extend(f"run: {error}" for error in power_sample_errors(power_path, args.power_w))
             metadata["metrics"] = summarize(raw_path, args.n, args.warmup)
     except (Exception, KeyboardInterrupt) as error:
         errors.append(f"workload: {type(error).__name__}: {error}")

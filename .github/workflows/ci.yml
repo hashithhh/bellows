@@ -20,6 +20,8 @@ jobs:
           version: "0.13.7"
           require-checksums: true
           enable-cache: false
+      - name: Lock is current
+        run: uv lock --check
       - name: Lint
         run: uvx ruff@0.15.0 check .
       - name: CPU tests
