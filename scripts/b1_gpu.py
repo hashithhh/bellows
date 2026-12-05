@@ -1,0 +1,405 @@
+"""B1 at batch 1 on the GPU (docs/prereg/B1.md; Phase 1 step 1.5), both tiers.
+
+Six GB cannot hold E, R and O at once (in fp32 each is about 3 GB), so the parties (§3) run one
+after another, each a fresh D7 party through scripts/b1_run_support.py:
+
+1. E, party `E`: Bellows' engine and server (`serve_entry`). The driver sends every gate prompt
+   twice (ignore_eos true and false), recording each response's status, content type and exact
+   body bytes, under a per-read timeout and a whole-request deadline. Then it asks the server to
+   stop; the entry returns only after uvicorn and the engine thread have stopped, and run_party
+   takes the end read-back (§5 D7 item 2).
+2. R, party `R` (fp32, `math`): `reference.greedy` for R's own continuation, and `reference.score`
+   of E's stream (prefix-conditioned, §4).
+3. O, party `O` (fp32, eager): O's scores of E's stream and of R's continuation.
+4. The driver serves E's recorded bytes from a local replay server and calls `harness.run_b1`
+   with judges that return the stored scores. So every check the harness makes on a live stream
+   runs on the bytes E sent, and the verdict comes from the same code as the CPU test.
+
+Run under scripts/measurement.py (lock, 60 W, nvidia-powerd, AC, idle checks), on a clean
+checkout. `finalize` is not needed: the driver writes `b1.json` in the run directory itself.
+"""
+
+import argparse
+import asyncio
+import base64
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from scripts import b1_calibrate as cal
+from scripts import b1_run_support as support
+
+ROOT = Path(__file__).resolve().parents[1]
+GATE = ROOT / "docs/prereg/b1/gate.jsonl"
+GATE_SHA256 = "7d7909211e4ce7c4de70ed397e7b1b13c444e15766f109cd0bed71ff002a2621"
+EOS_IDS = (151643, 151645)  # B1.md §2, generation_config.json at the pinned revision
+VOCAB_SIZE = 151936
+NEW_TOKENS = 128
+MAX_LEN = 302 + NEW_TOKENS  # the longest gate prompt plus the new tokens
+READ_TIMEOUT_S, DEADLINE_S = 60, 300
+TIERS = {"strict": ("float32", "fp32", "math"), "bf16": ("bfloat16", "bf16", cal.BACKEND_B)}
+
+
+class Codec:
+    """docs/specs/server.md's production codec: raw text, no special tokens added, none
+    skipped on decode (both tokenizers defaults are True, so both are passed)."""
+
+    def __init__(self, model_dir):
+        from tokenizers import Tokenizer
+
+        self.tokenizer = Tokenizer.from_file(str(Path(model_dir) / "tokenizer.json"))
+
+    def encode(self, text):
+        return self.tokenizer.encode(text, add_special_tokens=False).ids
+
+    def decode(self, ids):
+        return self.tokenizer.decode(list(ids), skip_special_tokens=False)
+
+
+def read_config(arguments):
+    return json.loads(Path(arguments[0]).read_text())
+
+
+# --- E ------------------------------------------------------------------------------------------
+
+
+def serve_entry(arguments):
+    """Party E: load, serve on the given port until the stop file appears, then stop the server
+    and the engine thread before returning."""
+    import torch
+    import uvicorn
+    from bellows.engine import Engine
+    from bellows.model import qwen3
+    from bellows.server import create_app
+
+    config = read_config(arguments)
+    model = qwen3.load(config["model_dir"], dtype=getattr(torch, config["dtype"]), device="cuda")
+    engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]))
+    engine.start()
+    try:
+        app = create_app(engine, Codec(config["model_dir"]))
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=config["port"],
+                                               log_level="warning"))
+        # A thread that is not the main thread installs no signal handlers, so uvicorn cannot
+        # re-raise a captured signal after shutdown.
+        thread = threading.Thread(target=server.run, name="uvicorn")
+        thread.start()
+        stop = Path(config["stop_file"])
+        while thread.is_alive() and not stop.exists():
+            time.sleep(0.1)
+        server.should_exit = True
+        thread.join(30)
+        if thread.is_alive():
+            raise RuntimeError("uvicorn did not stop within 30 s")
+    finally:
+        engine.stop()
+    torch.cuda.synchronize()
+
+
+async def _capture(base_url, body, timeout, deadline):
+    import httpx
+
+    limit = support_harness().MAX_BODY_BYTES
+    record = {"status": None, "content_type": None, "body": b"", "problem": None}
+    try:
+        async with asyncio.timeout(deadline):
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", f"{base_url}/generate", json=body) as r:
+                    record["status"], record["content_type"] = r.status_code, r.headers.get(
+                        "content-type")
+                    async for chunk in r.aiter_raw():
+                        record["body"] += chunk
+                        if len(record["body"]) > limit:
+                            record["problem"] = "the response body passed the harness's limit"
+                            break
+    except TimeoutError:
+        record["problem"] = f"the request ran past its {deadline} s deadline (connect to EOF)"
+    except Exception as error:  # noqa: BLE001 - every failure is evidence, kept in the record
+        record["problem"] = f"connection: {type(error).__name__}: {error}"
+    return record
+
+
+def capture(base_url, text, ignore_eos, *, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S):
+    """One request to E, kept byte for byte. Returns a JSON-ready record (body in base64)."""
+    body = {"prompt": text, "max_new_tokens": NEW_TOKENS, "ignore_eos": ignore_eos}
+    record = asyncio.run(_capture(base_url, body, timeout, deadline))
+    record["body"] = base64.b64encode(record["body"]).decode("ascii")
+    return record
+
+
+def support_harness():
+    return support.load_harness()
+
+
+def parse_capture(record, vocab_size):
+    """E's token ids from a recorded response, or None if the harness would call it malformed."""
+    harness = support_harness()
+    if record["problem"] or record["status"] != 200:
+        return None
+    if (record["content_type"] or "").split(";")[0].strip().lower() != "text/event-stream":
+        return None
+    lines, rest = harness.split_lines(base64.b64decode(record["body"]), final=True)
+    try:
+        if rest:
+            return None
+        ids, _ = harness.read_events([x.decode("utf-8") for x in lines], vocab_size,
+                                     max_tokens=NEW_TOKENS)
+    except (harness.Malformed, UnicodeDecodeError):
+        return None
+    return ids
+
+
+# --- replay -------------------------------------------------------------------------------------
+
+
+class Replay:
+    """Serves recorded responses, keyed by (prompt text, ignore_eos), byte for byte.
+
+    A capture that failed on the wire (deadline, connection error, oversized body) is answered
+    with HTTP 502 and the reason as the body, so the harness records the prompt as malformed.
+    """
+
+    def __init__(self, captures):
+        self.captures = captures
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"  # the body ends when the connection closes
+
+            def do_POST(handler):
+                request = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])))
+                record = self.captures[request["prompt"], request["ignore_eos"]]
+                if record["problem"] or record["status"] is None:
+                    handler.send_response(502)
+                    handler.send_header("Content-Type", "text/plain")
+                    handler.end_headers()
+                    handler.wfile.write(f"capture failed: {record['problem']}".encode())
+                    return
+                handler.send_response(record["status"])
+                if record["content_type"] is not None:
+                    handler.send_header("Content-Type", record["content_type"])
+                handler.end_headers()
+                handler.wfile.write(base64.b64decode(record["body"]))
+
+            def log_message(handler, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def __enter__(self):
+        self.thread.start()
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def stored_judge(scores):
+    """A judge that returns scores computed earlier by a party: `scores` maps
+    (prompt ids, continuation) to the Steps the real judge returned. An unknown query is a
+    driver bug, so it raises instead of inventing a verdict."""
+    harness = support_harness()
+    table = {(tuple(s["prompt_ids"]), tuple(s["continuation"])): s["steps"] for s in scores}
+
+    def score(prompt_ids, continuation):
+        steps = table[tuple(prompt_ids), tuple(continuation)]
+        return [harness.Step(s["token"], s["token_logit"], tuple(s["top_ids"]),
+                             tuple(s["top_logits"]), s["finite"]) for s in steps]
+
+    return score
+
+
+def steps_json(steps):
+    return [{"token": s.token, "token_logit": s.token_logit, "top_ids": list(s.top_ids),
+             "top_logits": list(s.top_logits), "finite": s.finite} for s in steps]
+
+
+# --- R and O ------------------------------------------------------------------------------------
+
+
+def judge_r_entry(arguments):
+    """Party R: R's own greedy continuation (EOS ignored) and R's scores of E's streams."""
+    import torch
+    import harness
+    from bellows import reference
+    from bellows.model import qwen3
+
+    config = read_config(arguments)
+    model = qwen3.load(config["model_dir"], dtype=torch.float32, device="cuda")
+    judge = harness.reference_judge(reference, model)
+    out = {"greedy": [], "scores": []}
+    for case in config["cases"]:
+        ids = case["prompt_ids"]
+        out["greedy"].append({"prompt_ids": ids,
+                              "tokens": list(reference.greedy(model, ids, config["new_tokens"]))})
+        if case["e_tokens"] is not None:
+            out["scores"].append({"prompt_ids": ids, "continuation": case["e_tokens"],
+                                  "steps": steps_json(judge(ids, case["e_tokens"]))})
+    torch.cuda.synchronize()
+    Path(config["out"]).write_text(support.encode_json(out))
+
+
+def judge_o_entry(arguments):
+    """Party O: transformers fp32, eager, no cache; scores of E's streams and R's continuations."""
+    import torch
+    import harness
+
+    config = read_config(arguments)
+    model = cal.load_model(config | {"device": "cuda"}, "float32", "eager")
+    judge = harness.logits_judge(harness.oracle_last_logits(model))
+    out = {"scores": []}
+    for case in config["cases"]:
+        ids = case["prompt_ids"]
+        for continuation in (case["e_tokens"], case["r_tokens"]):
+            if continuation is not None and harness.token_problems(continuation, VOCAB_SIZE) == []:
+                out["scores"].append({"prompt_ids": ids, "continuation": continuation,
+                                      "steps": steps_json(judge(ids, continuation))})
+    torch.cuda.synchronize()
+    Path(config["out"]).write_text(support.encode_json(out))
+
+
+# --- driver -------------------------------------------------------------------------------------
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_healthy(base_url, process, timeout_s=300):
+    import httpx
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"E exited ({process.returncode}) before /health answered")
+        try:
+            if httpx.get(f"{base_url}/health", timeout=2).status_code == 200:
+                return
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.5)
+    raise RuntimeError(f"E's /health did not answer 200 within {timeout_s} s")
+
+
+def input_problems(model_dir):
+    problems = [p for p in cal.input_problems(model_dir) if not p.startswith("calibration.jsonl")]
+    if cal.sha256(GATE) != GATE_SHA256:
+        problems.append(f"{GATE} does not match its registered sha256")
+    return problems
+
+
+def party(run_dir, name, entry, backend, dtype, config_path):
+    evidence = run_dir / "parties" / name
+    process = support.launch_party(ROOT, f"scripts.b1_gpu:{entry}", [str(config_path)],
+                                   evidence=evidence, backend=backend, dtype=dtype,
+                                   cuda_visible_devices="0")
+    return process, evidence
+
+
+def command_run(args):
+    harness = support_harness()
+    samples = Path(os.environ["BELLOWS_SAMPLES"])  # set by scripts/measurement.py
+    run_dir = samples.parent
+    problems = input_problems(args.model_dir)
+    if problems:
+        raise ValueError(problems)
+    torch_dtype, e_dtype, e_backend = TIERS[args.tier]
+    calibration = eps = None
+    if args.tier == "bf16":
+        eps = args.epsilon
+        calibration = support.load_registered_calibration(ROOT, args.calibration,
+                                                          args.calibration_commit, eps)
+    codec = Codec(args.model_dir)
+    prompts = [(r["id"], r["prompt"]) for r in map(json.loads, GATE.read_text().splitlines())]
+    work = run_dir / "work"
+    work.mkdir()
+
+    # 1. E
+    port = free_port()
+    base = f"http://127.0.0.1:{port}"
+    e_config = work / "e.json"
+    e_config.write_text(json.dumps({
+        "model_dir": str(args.model_dir), "dtype": torch_dtype, "port": port, "max_len": MAX_LEN,
+        "eos_ids": list(EOS_IDS), "stop_file": str(work / "stop"),
+    }))
+    process, evidence = party(run_dir, "E", "serve_entry", e_backend, e_dtype, e_config)
+    try:
+        wait_healthy(base, process)
+        captures = {(text, mode): capture(base, text, mode)
+                    for _, text in prompts for mode in (True, False)}
+    finally:
+        (work / "stop").touch()
+        e_readbacks = support.finish_party(process, evidence, backend=e_backend, dtype=e_dtype,
+                                           timeout=120)
+    support.write_json(run_dir / "captures.json",
+                       [{"prompt": t, "ignore_eos": m, **r} for (t, m), r in captures.items()])
+
+    # 2. R, then 3. O
+    cases = [{"prompt_ids": codec.encode(text),
+              "e_tokens": parse_capture(captures[text, True], VOCAB_SIZE)} for _, text in prompts]
+    r_config = work / "r.json"
+    r_config.write_text(json.dumps({"model_dir": str(args.model_dir), "cases": cases,
+                                    "new_tokens": NEW_TOKENS, "out": str(work / "r-out.json")}))
+    process, evidence = party(run_dir, "R", "judge_r_entry", "math", "fp32", r_config)
+    r_readbacks = support.finish_party(process, evidence, backend="math", dtype="fp32")
+    r_out = support.read_json(work / "r-out.json")
+    for case, greedy in zip(cases, r_out["greedy"]):
+        case["r_tokens"] = greedy["tokens"]
+    o_config = work / "o.json"
+    o_config.write_text(json.dumps({"model_dir": str(args.model_dir), "cases": cases,
+                                    "out": str(work / "o-out.json")}))
+    process, evidence = party(run_dir, "O", "judge_o_entry", "math", "fp32", o_config)
+    o_readbacks = support.finish_party(process, evidence, backend="math", dtype="fp32")
+    o_out = support.read_json(work / "o-out.json")
+
+    # 4. The verdict, from the harness, on E's recorded bytes.
+    greedy = {tuple(g["prompt_ids"]): g["tokens"] for g in r_out["greedy"]}
+    settings = {"E": e_readbacks["end"], "R": r_readbacks["end"], "O": o_readbacks["end"]}
+    with Replay(captures) as replay_url:
+        result = harness.run_b1(
+            prompts, base_url=replay_url, encode=codec.encode, vocab_size=VOCAB_SIZE,
+            eos_ids=set(EOS_IDS), max_new_tokens=NEW_TOKENS,
+            r_score=stored_judge(r_out["scores"]), o_score=stored_judge(o_out["scores"]),
+            r_greedy=lambda ids: greedy[tuple(ids)], eps=eps, settings=settings,
+            calibration=calibration, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S,
+        )
+    result["tier"] = args.tier
+    result["e_backend"] = e_backend
+    result["start_settings"] = {"E": e_readbacks["start"], "R": r_readbacks["start"],
+                                "O": o_readbacks["start"]}
+    support.write_json(run_dir / "b1.json", result)
+    with samples.open("a", encoding="utf-8") as out:
+        for record in result["prompts"]:
+            steps = sum(len((record.get(c) or {}).get("divergences", []))
+                        for c in harness.COMPARISONS)
+            out.write(json.dumps({"warmup": False, "metrics": {"divergent_steps": steps}}) + "\n")
+    print(json.dumps({"verdict": result["summary"].get("verdict"),
+                      "failures": result["summary"].get("failures", [])[:10],
+                      "invalid": result["summary"].get("invalid", [])}, indent=1))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("run")
+    run.add_argument("--tier", choices=sorted(TIERS), required=True)
+    run.add_argument("--model-dir", type=Path, required=True)
+    run.add_argument("--epsilon", type=float, help="bf16 tier: the ε copied into B1.md")
+    run.add_argument("--calibration", type=Path, help="bf16 tier: the committed calibration.json")
+    run.add_argument("--calibration-commit", help="bf16 tier: the full sha that committed it")
+    args = parser.parse_args(argv)
+    if args.tier == "bf16" and None in (args.epsilon, args.calibration, args.calibration_commit):
+        parser.error("the bf16 tier needs --epsilon, --calibration and --calibration-commit")
+    return command_run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
