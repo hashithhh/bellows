@@ -43,9 +43,9 @@ def fake_sampler(rows):
     @contextmanager
     def sampler(path, window):
         path.write_text(rows)
-        window.update(observed=[0.0, 0.05, 0.12], start_s=0.01)
+        window.update(observed=[[0.0, 1], [0.05, 2], [0.12, 3]], start_s=0.01)
         yield
-        window.update(end_s=0.1)
+        window.update(end_s=0.1, rows_at_end=2)
     return sampler
 
 
@@ -197,18 +197,22 @@ class MeasurementTests(unittest.TestCase):
             path = Path(temporary) / "power.csv"
             path.write_text(stamped(*[60] * 17))
             # 3 s workload on the monotonic clock; a row seen every 0.2 s.
-            steady = {"start_s": 0.1, "end_s": 3.0, "observed": [0.2 * i for i in range(17)]}
+            steady = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.2 * i, i + 1] for i in range(17)]}
             self.assertEqual(measurement.power_sample_errors(path, 60, steady), [])
             # Review probe: rows seen at 0, 2.8, 2.8, 3.05 s with tidy 0.5 s stamps.
             # Row totals look fine; the 2.8 s with nothing seen must not.
-            burst = {"start_s": 0.0, "end_s": 3.0, "observed": [0.0, 2.8, 2.8, 3.05]}
+            burst = {"start_s": 0.0, "end_s": 3.0, "observed": [[0.0, 1], [2.8, 2], [2.8, 3], [3.05, 4]]}
             path.write_text(stamped(60, 60, 60, 60, step_ms=500))
             self.assertIn("no power sample seen for 2800 ms during the workload (limit 1500 ms)",
                           measurement.power_sample_errors(path, 60, burst))
             # One row then silence: nothing after the end.
-            stalled = {"start_s": 0.1, "end_s": 3.0, "observed": [0.0]}
+            stalled = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.0, 1]]}
             self.assertIn("power samples do not bracket the workload",
                           measurement.power_sample_errors(path, 60, stalled))
+            # Review probe on 1c35f70: one row recorded on both sides of the run.
+            same_row = {"start_s": 0.1, "end_s": 3.0, "observed": [[0.0, 1], [3.1, 1]]}
+            self.assertIn("power observations do not name distinct rows",
+                          measurement.power_sample_errors(path, 60, same_row))
             # A backward wall-clock step makes the stamps go backwards: refuse.
             path.write_text(stamped(60, 60) + stamped(60))
             errors = measurement.power_sample_errors(path, 60, steady)

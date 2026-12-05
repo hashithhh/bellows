@@ -148,9 +148,10 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
                   clock=time.monotonic, sleep=time.sleep, poll_s=0.02):
     """Sample the enforced limit around the workload and fill window with what was seen.
 
-    window["observed"] holds the monotonic time at which each new row was seen
-    arriving. Coverage is judged from those times, not from nvidia-smi's wall
-    stamps (a clock step) or from row totals (rows that arrive in a burst).
+    window["observed"] holds [monotonic time, row count] each time the row count
+    grew; only the watcher thread writes it, so every entry is a distinct row.
+    Coverage is judged from those times, not from nvidia-smi's wall stamps (a
+    clock step) or from row totals (rows that arrive in a burst).
     """
     observed = window.setdefault("observed", [])
     stop = threading.Event()
@@ -160,7 +161,7 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
         while not stop.is_set():
             count = len(complete_lines(path))
             if count > seen:
-                observed.append(clock())
+                observed.append([clock(), count])
                 seen = count
             sleep(poll_s)
 
@@ -176,20 +177,23 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
             # Start the workload only after one complete, valid sample, or the
             # opening of the run would go unwatched.
             deadline = clock() + ready_timeout_s
-            while not complete_lines(path):
-                if sampler.poll() is not None or clock() > deadline:
+            while not observed:
+                if sampler.poll() is not None:
+                    raise RuntimeError(f"power sampler exited early (status {sampler.returncode})"
+                                       if complete_lines(path) else
+                                       "power sampler produced no sample before the workload")
+                if clock() > deadline:
                     raise RuntimeError("power sampler produced no sample before the workload")
                 sleep(poll_s)
             parse_power_sample(complete_lines(path)[0])
-            if not observed:  # the watcher may not have polled yet
-                observed.append(clock())
             window["start_s"] = clock()
             yield
             window["end_s"] = clock()
-            # A row seen after the workload proves the sampler was still sampling
-            # at the end; a live but stalled sampler never delivers one.
+            window["rows_at_end"] = observed[-1][1]
+            # A distinct row seen after the workload proves the sampler was still
+            # sampling at the end; a live but stalled sampler never delivers one.
             deadline = window["end_s"] + 3 * interval_ms / 1000 + 2
-            while not observed or observed[-1] <= window["end_s"]:
+            while observed[-1][1] <= window["rows_at_end"]:
                 if sampler.poll() is not None:
                     raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
                 if clock() > deadline:
@@ -222,12 +226,16 @@ def power_sample_errors(path, expected_power_w, window=None, interval_ms=POWER_S
             errors.append("power sampling did not span the workload")
             return errors
         start, end = window["start_s"], window["end_s"]
-        before = [t for t in observed if t <= start]
-        after = [t for t in observed if t > end]
-        if not before or not after:
+        times = [t for t, _ in observed]
+        counts = [n for _, n in observed]
+        before = [t for t in times if t <= start]
+        after = [t for t in times if t > end]
+        if any(b <= a for a, b in zip(counts, counts[1:])):
+            errors.append("power observations do not name distinct rows")
+        elif not before or not after:
             errors.append("power samples do not bracket the workload")
         else:
-            seen = [before[-1], *[t for t in observed if start < t <= end], after[0]]
+            seen = [before[-1], *[t for t in times if start < t <= end], after[0]]
             gap = max(b - a for a, b in zip(seen, seen[1:])) * 1000
             if gap > 3 * interval_ms:
                 errors.append(f"no power sample seen for {gap:.0f} ms during the workload "
@@ -358,6 +366,7 @@ def run_workload(args):
                     )
             finally:
                 errors.extend(f"run: {error}" for error in power_sample_errors(power_path, args.power_w, window))
+                metadata["power_observations"] = window
             metadata["metrics"] = summarize(raw_path, args.n, args.warmup)
     except (Exception, KeyboardInterrupt) as error:
         errors.append(f"workload: {type(error).__name__}: {error}")
