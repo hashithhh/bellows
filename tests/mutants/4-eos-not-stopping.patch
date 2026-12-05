@@ -1,11 +1,11 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index 0cf0548..eaf715f 100644
+index d535783..be2658a 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -154,7 +154,7 @@ class Engine:
-             if timing["t_first"] is None:
+@@ -207,7 +207,7 @@ class Engine:
                  timing["t_first"] = time.perf_counter()
              request.events.put(Token(token))
+             timing["tokens"].append(token)
 -            if token in self.eos_ids and not request.ignore_eos:
 +            if False:
                  return "eos"

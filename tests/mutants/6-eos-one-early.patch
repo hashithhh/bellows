@@ -1,12 +1,13 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index 0cf0548..5dd0e23 100644
+index d535783..4771ef4 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -153,9 +153,9 @@ class Engine:
+@@ -205,10 +205,10 @@ class Engine:
              token = int(torch.argmax(self.model(ids, cache)[-1]))
              if timing["t_first"] is None:
                  timing["t_first"] = time.perf_counter()
 -            request.events.put(Token(token))
+             timing["tokens"].append(token)
              if token in self.eos_ids and not request.ignore_eos:
                  return "eos"
 +            request.events.put(Token(token))

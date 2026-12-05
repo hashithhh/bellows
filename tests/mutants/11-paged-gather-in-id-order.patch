@@ -1,8 +1,8 @@
 diff --git a/src/bellows/kv/block_table.py b/src/bellows/kv/block_table.py
-index ed54f56..42ccfef 100644
+index f1e65ce..ecad5ac 100644
 --- a/src/bellows/kv/block_table.py
 +++ b/src/bellows/kv/block_table.py
-@@ -43,7 +43,7 @@ class PagedKVCache:
+@@ -56,7 +56,7 @@ class PagedKVCache:
  
      def past(self, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
          n = self.length
