@@ -14,7 +14,7 @@ import fcntl
 import json
 import math
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 import platform
 import re
@@ -132,10 +132,12 @@ def complete_lines(path):
 
 @contextmanager
 def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_timeout_s=10,
-                  now=datetime.now, sleep=time.sleep):
-    """Sample the enforced limit around the workload; fill window with its start and end.
+                  clock=time.monotonic, sleep=time.sleep):
+    """Sample the enforced limit around the workload and fill window with what was seen.
 
-    nvidia-smi stamps rows with local wall time, so the window uses the same clock.
+    Coverage is judged on this process's monotonic clock and on rows observed
+    arriving, never by comparing nvidia-smi's wall-clock stamps with ours: a
+    backward clock step would let an old row pass as a new one.
     """
     with path.open("x") as file, path.with_suffix(".err").open("x") as errors:
         sampler = subprocess.Popen(
@@ -146,27 +148,25 @@ def power_sampler(path, window, interval_ms=POWER_SAMPLE_INTERVAL_MS, ready_time
         try:
             # Start the workload only after one complete, valid sample, or the
             # opening of the run would go unwatched.
-            deadline = now() + timedelta(seconds=ready_timeout_s)
+            deadline = clock() + ready_timeout_s
             while not complete_lines(path):
-                if sampler.poll() is not None or now() > deadline:
+                if sampler.poll() is not None or clock() > deadline:
                     raise RuntimeError("power sampler produced no sample before the workload")
                 sleep(0.05)
             parse_power_sample(complete_lines(path)[0])
-            window["start"] = now()
+            window["start_s"], window["rows_at_start"] = clock(), len(complete_lines(path))
             yield
-            window["end"] = now()
-            # A sample stamped after the workload proves the sampler was still
+            window["end_s"], window["rows_at_end"] = clock(), len(complete_lines(path))
+            # A row that arrives after the workload proves the sampler was still
             # sampling at the end; a live but stalled sampler never writes one.
-            deadline = window["end"] + timedelta(milliseconds=3 * interval_ms) + timedelta(seconds=2)
-            while True:
-                lines = complete_lines(path)
-                if lines and parse_power_sample(lines[-1])[0] >= window["end"]:
-                    break
+            deadline = window["end_s"] + 3 * interval_ms / 1000 + 2
+            while len(complete_lines(path)) <= window["rows_at_end"]:
                 if sampler.poll() is not None:
                     raise RuntimeError(f"power sampler exited early (status {sampler.returncode})")
-                if now() > deadline:
+                if clock() > deadline:
                     raise RuntimeError("power sampler stalled: no sample after the workload ended")
                 sleep(0.05)
+            window["rows_after_end"] = len(complete_lines(path))
         finally:
             if sampler.poll() is None:
                 sampler.terminate()
@@ -187,12 +187,18 @@ def power_sample_errors(path, expected_power_w, window=None, interval_ms=POWER_S
     if any(limit != expected_power_w for _, limit in samples):
         errors.append(f"in-run power limit left {expected_power_w:g} W (max {highest:g} W)")
     if window is not None:
-        if "start" not in window or "end" not in window:
+        if not {"start_s", "end_s", "rows_at_start", "rows_at_end", "rows_after_end"} <= window.keys():
             errors.append("power sampling did not span the workload")
             return errors
+        # At most one row per 3 intervals may go missing, judged on our own clock.
+        elapsed_ms = (window["end_s"] - window["start_s"]) * 1000
+        needed = math.floor(elapsed_ms / (3 * interval_ms))
+        seen = window["rows_at_end"] - window["rows_at_start"]
+        if seen < needed:
+            errors.append(f"too few power samples during the workload: {seen} in {elapsed_ms:.0f} ms")
         stamps = [stamp for stamp, _ in samples]
-        if stamps[0] > window["start"] or stamps[-1] < window["end"]:
-            errors.append("power samples do not cover the whole workload")
+        if any(b < a for a, b in zip(stamps, stamps[1:])):
+            errors.append("power sample timestamps went backwards (clock step); coverage unprovable")
         gaps = [(b - a).total_seconds() * 1000 for a, b in zip(stamps, stamps[1:])]
         if gaps and max(gaps) > 3 * interval_ms:
             errors.append(f"power samples have a {max(gaps):.0f} ms gap (limit {3 * interval_ms} ms)")
@@ -322,6 +328,9 @@ def run_workload(args):
         try:
             require_gpu_lock()
             metadata["environment_end"] = capture_environment()
+            # Boost started mid-run may not have lifted the limit yet; check the daemon too.
+            if dynamic_boost_active():
+                errors.append("end: nvidia-powerd is active (Dynamic Boost can raise the power limit)")
             errors.extend(f"end: {error}" for error in environment_errors(
                 metadata["environment_end"], args.power_w
             ))
