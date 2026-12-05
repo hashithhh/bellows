@@ -1,0 +1,1987 @@
+{
+ "after_load": {
+  "cuda_allocated": 1503279616,
+  "cuda_reserved": 1507852288
+ },
+ "rounds": [
+  {
+   "round": 0,
+   "warmup": true,
+   "order": [
+    "padded",
+    "paged",
+    "exact"
+   ],
+   "scans": {
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4397727744
+    },
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4422893568
+    },
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3558489088,
+     "cuda_reserved": 4032823296
+    }
+   }
+  },
+  {
+   "round": 1,
+   "warmup": false,
+   "order": [
+    "paged",
+    "exact",
+    "padded"
+   ],
+   "scans": {
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4657774592
+    },
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3558489088,
+     "cuda_reserved": 4032823296
+    },
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4250927104
+    }
+   }
+  },
+  {
+   "round": 2,
+   "warmup": false,
+   "order": [
+    "exact",
+    "padded",
+    "paged"
+   ],
+   "scans": {
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3560586240,
+     "cuda_reserved": 4383047680
+    },
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4307550208
+    },
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4422893568
+    }
+   }
+  },
+  {
+   "round": 3,
+   "warmup": false,
+   "order": [
+    "padded",
+    "paged",
+    "exact"
+   ],
+   "scans": {
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4110417920
+    },
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4836032512
+    },
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3558489088,
+     "cuda_reserved": 4032823296
+    }
+   }
+  },
+  {
+   "round": 4,
+   "warmup": false,
+   "order": [
+    "paged",
+    "exact",
+    "padded"
+   ],
+   "scans": {
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4657774592
+    },
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3558489088,
+     "cuda_reserved": 4032823296
+    },
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4250927104
+    }
+   }
+  },
+  {
+   "round": 5,
+   "warmup": false,
+   "order": [
+    "exact",
+    "padded",
+    "paged"
+   ],
+   "scans": {
+    "exact": {
+     "arm": "exact",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "reserve_slots": 1152,
+      "reserved_slots": 17920
+     },
+     "free_blocks": null,
+     "reserved_slots": 17920,
+     "cuda_allocated": 3560586240,
+     "cuda_reserved": 4383047680
+    },
+    "padded": {
+     "arm": "padded",
+     "resident": 9,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": null
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": null
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": null
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": null
+      }
+     ],
+     "refusal": {
+      "request": 9,
+      "prompt_tokens": 768,
+      "reserve_slots": 2048,
+      "reserved_slots": 18432
+     },
+     "free_blocks": null,
+     "reserved_slots": 18432,
+     "cuda_allocated": 3617209344,
+     "cuda_reserved": 4307550208
+    },
+    "paged": {
+     "arm": "paged",
+     "resident": 18,
+     "admissions": [
+      {
+       "request": 0,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 1,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 2,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 3,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 4,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 5,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 6,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 7,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 8,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 9,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 10,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 11,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 12,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 13,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      },
+      {
+       "request": 14,
+       "prompt_tokens": 1024,
+       "kv_tokens": 1151,
+       "blocks": 72
+      },
+      {
+       "request": 15,
+       "prompt_tokens": 1280,
+       "kv_tokens": 1407,
+       "blocks": 88
+      },
+      {
+       "request": 16,
+       "prompt_tokens": 512,
+       "kv_tokens": 639,
+       "blocks": 40
+      },
+      {
+       "request": 17,
+       "prompt_tokens": 768,
+       "kv_tokens": 895,
+       "blocks": 56
+      }
+     ],
+     "refusal": {
+      "request": 18,
+      "prompt_tokens": 1024,
+      "error": "64 blocks requested, 50 free"
+     },
+     "free_blocks": 50,
+     "reserved_slots": null,
+     "cuda_allocated": 3650771456,
+     "cuda_reserved": 4422893568
+    }
+   }
+  }
+ ],
+ "predicted": {
+  "paged": 18,
+  "padded": 9,
+  "exact": 18
+ },
+ "budget": {
+  "blocks": 1170,
+  "block_size": 16,
+  "slots": 18720,
+  "payload_bytes": 2146959360
+ }
+}
