@@ -18,8 +18,23 @@ from dataclasses import dataclass, field
 import torch
 
 from bellows.kv.block_table import PagedKVCache
+from bellows.kv.prefix_cache import PrefixCache
 
 _STOP = object()  # wakes the engine thread when it is waiting on an empty inbox
+
+
+class _Control:
+    """A function the engine thread runs between requests; `done` is set after it ran."""
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.done = threading.Event()
+
+    def run(self) -> None:
+        try:
+            self.fn()
+        finally:
+            self.done.set()
 
 
 @dataclass(frozen=True)
@@ -47,11 +62,17 @@ class Request:
 
 
 class Engine:
-    def __init__(self, model, *, max_len: int, eos_ids: Collection[int], kv_pool=None):
+    def __init__(self, model, *, max_len: int, eos_ids: Collection[int], kv_pool=None,
+                 prefix_cache: bool = False):
         self.model = model
         # With a pool (Phase 2) each request's KV lives in pool blocks; without one the Phase 1
         # contiguous cache is used, which keeps the sequential baseline runnable.
         self.kv_pool = kv_pool
+        if prefix_cache and kv_pool is None:
+            raise ValueError("prefix_cache needs a kv_pool")
+        # Owned by the engine thread like the pool; others only read the counters.
+        self.prefix = PrefixCache(kv_pool.allocator, kv_pool.block_size) if prefix_cache else None
+        self.stats = {"prefix_hit_blocks": 0, "prefix_hits_per_request": []}
         self.max_len = max_len
         self.eos_ids = frozenset(int(i) for i in eos_ids)
         self.vocab_size = model.config.vocab_size
@@ -80,6 +101,19 @@ class Engine:
         self._inbox.put(_STOP)
         if self._thread is not None:
             self._thread.join(timeout)
+
+    def clear_prefix_cache(self, timeout: float = 30.0) -> None:
+        """Evict every unreferenced cached block, on the engine thread (ADR-009: the cache has no
+        lock, so only that thread may touch it). Returns once done; B9 calls it between pairs."""
+        if self.prefix is None:
+            return
+        control = _Control(self.prefix.clear)
+        with self._lock:
+            if not self._open:
+                raise RuntimeError("engine is not running")
+            self._inbox.put(control)
+        if not control.done.wait(timeout):
+            raise TimeoutError("engine did not clear the prefix cache in time")
 
     def is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -113,35 +147,53 @@ class Engine:
             request = self._inbox.get()
             if request is _STOP:
                 break
+            if isinstance(request, _Control):
+                request.run()
+                continue
             self._serve(request)
         while True:  # stop() closed the inbox first, so this drain sees every queued request
             try:
                 request = self._inbox.get_nowait()
             except queue.Empty:
                 return
-            if request is not _STOP:
+            if isinstance(request, _Control):
+                request.done.set()  # not run: the engine is stopping; never leave a caller hanging
+            elif request is not _STOP:
                 self._finish(request, "cancelled", None, None)
 
     def _serve(self, request: Request) -> None:
-        timing = {"t_first": None}
+        timing = {"t_first": None, "tokens": []}
         cache = None
         try:
             # A fresh cache per request, sized for this request only (E6).
             size = len(request.prompt_ids) + request.max_new_tokens
             cache = (self.model.new_cache(size) if self.kv_pool is None
-                     else PagedKVCache(self.kv_pool, size))
+                     else PagedKVCache(self.kv_pool, size, prefix=self.prefix))
+            if self.prefix is not None:
+                reused = self.prefix.match(request.prompt_ids)
+                cache.adopt(reused)
+                self.stats["prefix_hit_blocks"] += len(reused)
+                self.stats["prefix_hits_per_request"].append(len(reused))
+            elif self.kv_pool is not None:
+                self.stats["prefix_hits_per_request"].append(0)
             reason, error = self._decode(request, cache, timing), None
         except Exception as e:  # one request's failure must not take the engine down (E5)
             reason, error = "error", f"{type(e).__name__}: {e}"
         # Give the blocks back before Done goes out, so a client that sees Done also sees a pool
         # without this request in it; on every exit path, or the pool leaks a request each time.
         if isinstance(cache, PagedKVCache):
+            if self.prefix is not None and reason != "error":
+                # Tokens whose KV the cache holds: the prompt, then every generated token but the
+                # last one, which was never fed back. The engine keeps them in `timing`.
+                held = (list(request.prompt_ids) + timing["tokens"])[:len(cache)]
+                self.prefix.register(cache.block_ids, held)
             cache.release()
         self._finish(request, reason, error, timing["t_first"])
 
     def _decode(self, request: Request, cache, timing: dict) -> str:
         """Run the request to its end; push its Tokens and return the Done reason."""
-        next_input = request.prompt_ids
+        # With a prefix hit the cache already holds the reused blocks' tokens: feed only the rest.
+        next_input = request.prompt_ids[len(cache):]
         for n in range(1, request.max_new_tokens + 1):
             if self._stopping.is_set():
                 return "cancelled"
@@ -152,6 +204,7 @@ class Engine:
             if timing["t_first"] is None:
                 timing["t_first"] = time.perf_counter()
             request.events.put(Token(token))
+            timing["tokens"].append(token)
             if token in self.eos_ids and not request.ignore_eos:
                 return "eos"
             if n == request.max_new_tokens:

@@ -14,16 +14,17 @@ root, out = Path(sys.argv[1]), Path(sys.argv[2])
 SURVIVORS = {"9-bf16-logits-in-reference"}
 Q, E, R = "src/bellows/model/qwen3.py", "src/bellows/engine.py", "src/bellows/reference.py"
 P = "src/bellows/kv/block_table.py"
+X = "src/bellows/kv/prefix_cache.py"
 MUTANTS = {
  "1-rope-shift-after-prefill": [(Q, "positions = torch.arange(start, start + t,", "positions = torch.arange(start + (start > 0), start + (start > 0) + t,")],
  "2-kv-next-slot": [(Q, "self.k[layer, :, self.length:self.length + k.shape[1]] = k\n        self.v[layer, :, self.length:self.length + v.shape[1]] = v", "self.k[layer, :, self.length + 1:self.length + 1 + k.shape[1]] = k\n        self.v[layer, :, self.length + 1:self.length + 1 + v.shape[1]] = v")],
  "3-logits-wrong-position": [(Q, "return logits if all_logits else logits[-1:]", "return logits if all_logits else logits[:1]")],
  "4-eos-not-stopping": [(E, "if token in self.eos_ids and not request.ignore_eos:", "if False:")],
- "5-eos-one-late": [(E, "        next_input = request.prompt_ids\n", "        next_input = request.prompt_ids\n        late = False\n"),
+ "5-eos-one-late": [(E, "        next_input = request.prompt_ids[len(cache):]\n", "        next_input = request.prompt_ids[len(cache):]\n        late = False\n"),
                     (E, "            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n",
                         "            if late:\n                return \"eos\"\n            late = token in self.eos_ids and not request.ignore_eos\n")],
- "6-eos-one-early": [(E, "            request.events.put(Token(token))\n            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n",
-                         "            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n            request.events.put(Token(token))\n")],
+ "6-eos-one-early": [(E, "            request.events.put(Token(token))\n            timing[\"tokens\"].append(token)\n            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n",
+                         "            timing[\"tokens\"].append(token)\n            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n            request.events.put(Token(token))\n")],
  "7-max-new-plus-one": [(E, "for n in range(1, request.max_new_tokens + 1):", "for n in range(1, request.max_new_tokens + 2):"),
                         (E, "if n == request.max_new_tokens:", "if n == request.max_new_tokens + 1:")],
  "8-bf16-autocast-in-reference": [(R, "    return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1]\n",
@@ -33,6 +34,10 @@ MUTANTS = {
  "10-paged-write-wrong-offset": [(P, "offsets = positions % bs", "offsets = (positions + 1) % bs")],
  "11-paged-gather-in-id-order": [(P, "index = torch.tensor(self.block_ids[", "index = torch.tensor(sorted(self.block_ids)[")],
  "12-paged-reads-unwritten-tail": [(P, "g.shape[3])[:, :n]", "g.shape[3])")],
+ # 2.5: the prefix cache, killed by B1 CPU [paged+prefix] or the C contract tests.
+ "13-prefix-key-ignores-parent": [(X, "key = (parent, tuple(", "key = (0, tuple(")],
+ "14-prefix-refeeds-whole-prompt": [(E, "next_input = request.prompt_ids[len(cache):]", "next_input = request.prompt_ids")],
+ "15-prefix-matches-last-token": [(X, "for _, key in self._keys(token_ids[:-1]):", "for _, key in self._keys(token_ids):")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:

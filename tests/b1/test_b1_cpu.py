@@ -64,11 +64,15 @@ def engine_kwargs(cache, model):
 
     # Block size 4 so the lively prompts (up to 33 + 32 tokens) cross many block edges; the
     # pool holds one request at a time with room to spare (Phase 2, docs/prereg/B1.md).
-    return {"kv_pool": KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")}
+    pool = KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+    return {"kv_pool": pool, "prefix_cache": cache == "paged+prefix"}
 
 
 # Phase 2: B1 at batch 1 must pass through the paged path as well as the Phase 1 cache.
-@pytest.mark.parametrize("cache", ["contiguous", "paged"])
+# With the prefix cache (B9 §1), run_b1 sends each prompt twice in a row: the judged
+# ignore_eos=true stream first (cold), then the ignore_eos=false stream, which reuses the first
+# one's blocks (warm) and must equal it token for token (§8 check).
+@pytest.mark.parametrize("cache", ["contiguous", "paged", "paged+prefix"])
 def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
     n = len(lively_cases[0][1])
     eos_prompt, eos_id = eos
@@ -84,7 +88,7 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
     with (
         sdpa_kernel(SDPBackend.MATH),
         serving(engine_mod, server_mod, model, CODEC, max_len=128, eos_ids={eos_id},
-                **engine_kwargs(cache, model)) as (base, _),
+                **engine_kwargs(cache, model)) as (base, engine),
     ):
         result = harness.run_b1(
             prompts,
@@ -112,4 +116,9 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
     assert eos_rec["ok"] and eos_rec["first_eos_step"] is not None
     assert eos_rec["got_reason"] == "eos"
     assert s["eos_coverage"]["prompts_reaching_eos_under_r"] >= 1
+    if cache == "paged+prefix":
+        hits = engine.stats["prefix_hits_per_request"]
+        assert len(hits) == 2 * len(lively_cases)
+        for (prompt, _), warm in zip(lively_cases, hits[1::2]):
+            assert warm == (len(prompt) - 1) // 4
     json.dumps(result)
