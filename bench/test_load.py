@@ -77,8 +77,23 @@ def test_load_recovers_injected_delays(mode, tmp_path):
 
     with mock_server() as (url, requests):
         samples = asyncio.run(run(url))
+
+    records = [sample.record() for sample in samples]
+    raw = tmp_path / "samples.jsonl"
+    raw.write_text("".join(json.dumps(record) + "\n" for record in records))
+    summary = summarize(raw, COUNT, warmup=0)
+    if mode == "poisson":
+        lag = [record["metrics"]["send_lag_ms"] for record in records]
+        summary["send_lag_ms"]["max"] = max(lag)
+    (tmp_path / "summary.json").write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
+    print(f"{mode}: {json.dumps(summary, sort_keys=True)} raw={raw}")
+
     assert requests == [("/generate", PAYLOAD)] * COUNT
     assert [sample.request_id for sample in samples] == list(range(COUNT))
+    for record in records:
+        first, second, third = record["token_ns"]
+        assert record["metrics"]["ttft_ms"] == (first - record["send_ns"]) / 1_000_000
+        assert record["metrics"]["itl_ms"] == [(second - first) / 1_000_000, (third - second) / 1_000_000]
 
     if mode == "closed":
         assert all(sample.scheduled_ns is None for sample in samples)
@@ -88,18 +103,17 @@ def test_load_recovers_injected_delays(mode, tmp_path):
         scheduled_ns = [sample.scheduled_ns for sample in samples]
         for before, after in zip(scheduled_ns, scheduled_ns[1:]):
             assert abs((after - before) - round(rng.expovariate(24) * 1_000_000_000)) <= 1
-        assert all(sample.send_ns >= sample.scheduled_ns - 1_000_000 for sample in samples)
+        assert lag == [(sample.send_ns - sample.scheduled_ns) / 1_000_000 for sample in samples]
+        assert summary["send_lag_ms"]["sample_count"] == COUNT
+        assert min(lag) >= -1
+        assert max(lag) <= 18, f"late dispatch: {max(lag):.3f} ms"
         assert samples[1].send_ns < samples[0].done_ns
 
-    raw = tmp_path / "samples.jsonl"
-    raw.write_text("".join(json.dumps(sample.record()) + "\n" for sample in samples))
-    summary = summarize(raw, COUNT, warmup=0)
-    print(f"{mode}: {json.dumps(summary, sort_keys=True)} raw={raw}")
     assert summary["ttft_ms"]["sample_count"] == COUNT
     assert summary["itl_ms"]["sample_count"] == 2 * COUNT
     for percentile in ("p50", "p95"):
-        assert 85 <= summary["ttft_ms"][percentile] <= 165
-        assert 50 <= summary["itl_ms"][percentile] <= 100
+        assert 85 <= summary["ttft_ms"][percentile] <= 108
+        assert 50 <= summary["itl_ms"][percentile] <= 72
 
 
 def test_load_rejects_terminal_event_without_a_complete_frame():

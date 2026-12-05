@@ -31,6 +31,8 @@ class Sample:
         metrics = {"ttft_ms": (self.token_ns[0] - self.send_ns) / 1_000_000}
         if intervals:
             metrics["itl_ms"] = intervals
+        if self.scheduled_ns is not None:
+            metrics["send_lag_ms"] = (self.send_ns - self.scheduled_ns) / 1_000_000
         return {
             "request_id": self.request_id,
             "scheduled_ns": self.scheduled_ns,
