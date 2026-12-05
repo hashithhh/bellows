@@ -42,6 +42,7 @@ VOCAB_SIZE = 151936
 NEW_TOKENS = 128
 MAX_LEN = 302 + NEW_TOKENS  # the longest gate prompt plus the new tokens
 READ_TIMEOUT_S, DEADLINE_S = 60, 300
+KV_BLOCK_SIZE = 16  # ADR-011
 TIERS = {"strict": ("float32", "fp32", "math"), "bf16": ("bfloat16", "bf16", cal.BACKEND_B)}
 
 
@@ -79,7 +80,14 @@ def serve_entry(arguments):
 
     config = read_config(arguments)
     model = qwen3.load(config["model_dir"], dtype=getattr(torch, config["dtype"]), device="cuda")
-    engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]))
+    pool = None
+    if config.get("kv_blocks"):  # Phase 2: serve through the paged cache (2.2)
+        from bellows.kv.allocator import KVPool
+
+        pool = KVPool(model.config, config["kv_blocks"], block_size=KV_BLOCK_SIZE,
+                      dtype=model.dtype, device="cuda")
+    engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]),
+                    kv_pool=pool)
     engine.start()
     try:
         app = create_app(engine, Codec(config["model_dir"]))
@@ -328,7 +336,7 @@ def command_run(args):
     e_config = work / "e.json"
     e_config.write_text(json.dumps({
         "model_dir": str(args.model_dir), "dtype": torch_dtype, "port": port, "max_len": MAX_LEN,
-        "eos_ids": list(EOS_IDS), "stop_file": str(work / "stop"),
+        "eos_ids": list(EOS_IDS), "stop_file": str(work / "stop"), "kv_blocks": args.kv_blocks,
     }))
     process, evidence = party(run_dir, "E", "serve_entry", e_backend, e_dtype, e_config)
     try:
@@ -372,6 +380,8 @@ def command_run(args):
             calibration=calibration, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S,
         )
     result["tier"] = args.tier
+    result["kv_cache"] = ({"kind": "paged", "blocks": args.kv_blocks, "block_size": KV_BLOCK_SIZE}
+                          if args.kv_blocks else {"kind": "contiguous"})
     result["e_backend"] = e_backend
     result["start_settings"] = {"E": e_readbacks["start"], "R": r_readbacks["start"],
                                 "O": o_readbacks["start"]}
@@ -392,6 +402,8 @@ def main(argv=None):
     run = sub.add_parser("run")
     run.add_argument("--tier", choices=sorted(TIERS), required=True)
     run.add_argument("--model-dir", type=Path, required=True)
+    run.add_argument("--kv-blocks", type=int, default=None,
+                     help="serve E through a paged KV pool of this many 16-token blocks (Phase 2)")
     run.add_argument("--epsilon", type=float, help="bf16 tier: the ε copied into B1.md")
     run.add_argument("--calibration", type=Path, help="bf16 tier: the committed calibration.json")
     run.add_argument("--calibration-commit", help="bf16 tier: the full sha that committed it")
