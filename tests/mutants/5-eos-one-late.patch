@@ -1,19 +1,19 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index 0cf0548..6152a93 100644
+index d535783..9bfa61b 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -144,6 +144,7 @@ class Engine:
-     def _decode(self, request: Request, cache, timing: dict) -> str:
+@@ -196,6 +196,7 @@ class Engine:
          """Run the request to its end; push its Tokens and return the Done reason."""
-         next_input = request.prompt_ids
+         # With a prefix hit the cache already holds the reused blocks' tokens: feed only the rest.
+         next_input = request.prompt_ids[len(cache):]
 +        late = False
          for n in range(1, request.max_new_tokens + 1):
              if self._stopping.is_set():
                  return "cancelled"
-@@ -154,8 +155,9 @@ class Engine:
-             if timing["t_first"] is None:
+@@ -207,8 +208,9 @@ class Engine:
                  timing["t_first"] = time.perf_counter()
              request.events.put(Token(token))
+             timing["tokens"].append(token)
 -            if token in self.eos_ids and not request.ignore_eos:
 +            if late:
                  return "eos"

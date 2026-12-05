@@ -67,3 +67,13 @@ tests/b1/test_b1_cpu.py`, clean checkout, CPU). Survivor 9 unchanged.
 | 10-paged-write-wrong-offset | `[paged]` |
 | 11-paged-gather-in-id-order (only wrong once ids are not ascending, i.e. after the first request frees its blocks) | `[paged]` |
 | 12-paged-reads-unwritten-tail | `[paged]` |
+
+## Re-run after steps 2.5 and 2.3 (2026-12-06)
+
+Prefix cache added (`kv/prefix_cache.py`); B1 CPU now also runs `[paged+prefix]`, where each
+prompt's second stream reuses the first one's blocks. Mutants 5 and 6 regenerated for the new
+engine text; three prefix-cache mutants added. Run with
+`scripts/run_mutants.sh tests/b1/test_b1_cpu.py tests/contract/test_kv_prefix_cache.py`:
+**14/14 killed**. 13-prefix-key-ignores-parent is killed only by the contract test
+`test_c2_parent_matters` (a block's tokens matched at another position); the B1 prompts never
+repeat a block's tokens at a different position, so B1 alone would not see it.

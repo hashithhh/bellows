@@ -1,0 +1,13 @@
+diff --git a/src/bellows/kv/prefix_cache.py b/src/bellows/kv/prefix_cache.py
+index 708ecf0..56e2657 100644
+--- a/src/bellows/kv/prefix_cache.py
++++ b/src/bellows/kv/prefix_cache.py
+@@ -74,7 +74,7 @@ class PrefixCache:
+     def match(self, token_ids: Sequence[int]) -> list[int]:
+         # ids[:-1]: the last prompt token is always recomputed, because its logits are needed.
+         found = []
+-        for _, key in self._keys(token_ids[:-1]):
++        for _, key in self._keys(token_ids):
+             block = self._block_of.get(key)
+             if block is None:
+                 break

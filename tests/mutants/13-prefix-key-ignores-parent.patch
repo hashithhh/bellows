@@ -1,0 +1,13 @@
+diff --git a/src/bellows/kv/prefix_cache.py b/src/bellows/kv/prefix_cache.py
+index 708ecf0..58c5a7a 100644
+--- a/src/bellows/kv/prefix_cache.py
++++ b/src/bellows/kv/prefix_cache.py
+@@ -64,7 +64,7 @@ class PrefixCache:
+         only known while its parent is cached, so the walk stops at the first unknown parent."""
+         parent = 0
+         for j in range(len(token_ids) // self.block_size):
+-            key = (parent, tuple(token_ids[j * self.block_size:(j + 1) * self.block_size]))
++            key = (0, tuple(token_ids[j * self.block_size:(j + 1) * self.block_size]))
+             yield j, key
+             block = self._block_of.get(key)
+             if block is None:

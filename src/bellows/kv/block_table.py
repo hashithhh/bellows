@@ -18,10 +18,12 @@ def slot(position: int, block_size: int) -> tuple[int, int]:
 
 
 class PagedKVCache:
-    def __init__(self, pool: KVPool, max_len: int):
+    def __init__(self, pool: KVPool, max_len: int, prefix=None):
+        """`prefix`: a kv.prefix_cache.PrefixCache over the same pool, or None (no sharing)."""
         if max_len < 1:
             raise ValueError(f"max_len must be at least 1, got {max_len}")
         self.pool = pool
+        self.prefix = prefix
         self.max_len = max_len
         self.block_ids: list[int] = []
         self.length = 0
@@ -37,7 +39,18 @@ class PagedKVCache:
         needed = -(-(self.length + t) // bs) - len(self.block_ids)
         # Exactly the blocks the new tokens need, no spare one: B3 counts what this holds.
         # allocate is all-or-nothing, so OutOfBlocks leaves the table and the pool as they were.
-        self.block_ids += self.pool.allocator.allocate(max(needed, 0))
+        source = self.pool.allocator if self.prefix is None else self.prefix
+        self.block_ids += source.allocate(max(needed, 0))
+
+    def adopt(self, block_ids: list[int]) -> None:
+        """Start from full blocks another request computed (2.5). Only on an empty cache, and the
+        caller already holds a reference to each block (PrefixCache.match)."""
+        if self.length or self.block_ids:
+            raise ValueError("adopt needs an empty cache")
+        if len(block_ids) * self.pool.block_size >= self.max_len:
+            raise ValueError("adopted blocks leave no room for the token whose logits are needed")
+        self.block_ids = list(block_ids)
+        self.length = len(block_ids) * self.pool.block_size
 
     def past(self, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
         n = self.length
@@ -68,6 +81,9 @@ class PagedKVCache:
         self.length += t
 
     def release(self) -> None:
-        self.pool.allocator.free(self.block_ids)
+        if self.prefix is None:
+            self.pool.allocator.free(self.block_ids)
+        else:
+            self.prefix.release(self.block_ids)
         self.block_ids = []
         self.length = 0

@@ -1,8 +1,8 @@
 diff --git a/src/bellows/kv/block_table.py b/src/bellows/kv/block_table.py
-index ed54f56..8250836 100644
+index f1e65ce..29c0203 100644
 --- a/src/bellows/kv/block_table.py
 +++ b/src/bellows/kv/block_table.py
-@@ -59,7 +59,7 @@ class PagedKVCache:
+@@ -72,7 +72,7 @@ class PagedKVCache:
          bs = self.pool.block_size
          positions = torch.arange(self.length, self.length + t)
          blocks = torch.tensor(self.block_ids, dtype=torch.long)[positions // bs]

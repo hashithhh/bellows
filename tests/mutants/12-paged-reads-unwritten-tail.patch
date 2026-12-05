@@ -1,8 +1,8 @@
 diff --git a/src/bellows/kv/block_table.py b/src/bellows/kv/block_table.py
-index ed54f56..42f4e6d 100644
+index f1e65ce..a4ff30b 100644
 --- a/src/bellows/kv/block_table.py
 +++ b/src/bellows/kv/block_table.py
-@@ -52,7 +52,7 @@ class PagedKVCache:
+@@ -65,7 +65,7 @@ class PagedKVCache:
          # [blocks, kv_heads, bs, D] → [kv_heads, blocks·bs, D], then drop the unwritten tail of
          # the last block.
          g = blocks[index]
