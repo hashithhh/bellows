@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 
 import torch
 
+from bellows.kv.block_table import PagedKVCache
+
 _STOP = object()  # wakes the engine thread when it is waiting on an empty inbox
 
 
@@ -45,8 +47,11 @@ class Request:
 
 
 class Engine:
-    def __init__(self, model, *, max_len: int, eos_ids: Collection[int]):
+    def __init__(self, model, *, max_len: int, eos_ids: Collection[int], kv_pool=None):
         self.model = model
+        # With a pool (Phase 2) each request's KV lives in pool blocks; without one the Phase 1
+        # contiguous cache is used, which keeps the sequential baseline runnable.
+        self.kv_pool = kv_pool
         self.max_len = max_len
         self.eos_ids = frozenset(int(i) for i in eos_ids)
         self.vocab_size = model.config.vocab_size
@@ -118,31 +123,41 @@ class Engine:
                 self._finish(request, "cancelled", None, None)
 
     def _serve(self, request: Request) -> None:
-        t_first = None
+        timing = {"t_first": None}
+        cache = None
         try:
-            # Phase 1: a fresh cache per request, sized for this request only (E6).
-            cache = self.model.new_cache(len(request.prompt_ids) + request.max_new_tokens)
-            next_input = request.prompt_ids
-            for n in range(1, request.max_new_tokens + 1):
-                if self._stopping.is_set():
-                    self._finish(request, "cancelled", None, t_first)
-                    return
-                ids = torch.tensor(next_input, dtype=torch.long, device=self.device)
-                # argmax returns the first maximal index: ties go to the lowest id, as in the
-                # reference (ADR-010).
-                token = int(torch.argmax(self.model(ids, cache)[-1]))
-                if t_first is None:
-                    t_first = time.perf_counter()
-                request.events.put(Token(token))
-                if token in self.eos_ids and not request.ignore_eos:
-                    self._finish(request, "eos", None, t_first)
-                    return
-                if n == request.max_new_tokens:
-                    break
-                next_input = [token]
-            self._finish(request, "length", None, t_first)
+            # A fresh cache per request, sized for this request only (E6).
+            size = len(request.prompt_ids) + request.max_new_tokens
+            cache = (self.model.new_cache(size) if self.kv_pool is None
+                     else PagedKVCache(self.kv_pool, size))
+            reason, error = self._decode(request, cache, timing), None
         except Exception as e:  # one request's failure must not take the engine down (E5)
-            self._finish(request, "error", f"{type(e).__name__}: {e}", t_first)
+            reason, error = "error", f"{type(e).__name__}: {e}"
+        # Give the blocks back before Done goes out, so a client that sees Done also sees a pool
+        # without this request in it; on every exit path, or the pool leaks a request each time.
+        if isinstance(cache, PagedKVCache):
+            cache.release()
+        self._finish(request, reason, error, timing["t_first"])
+
+    def _decode(self, request: Request, cache, timing: dict) -> str:
+        """Run the request to its end; push its Tokens and return the Done reason."""
+        next_input = request.prompt_ids
+        for n in range(1, request.max_new_tokens + 1):
+            if self._stopping.is_set():
+                return "cancelled"
+            ids = torch.tensor(next_input, dtype=torch.long, device=self.device)
+            # argmax returns the first maximal index: ties go to the lowest id, as in the
+            # reference (ADR-010).
+            token = int(torch.argmax(self.model(ids, cache)[-1]))
+            if timing["t_first"] is None:
+                timing["t_first"] = time.perf_counter()
+            request.events.put(Token(token))
+            if token in self.eos_ids and not request.ignore_eos:
+                return "eos"
+            if n == request.max_new_tokens:
+                break
+            next_input = [token]
+        return "length"
 
     @staticmethod
     def _finish(request: Request, reason: str, error: str | None, t_first: float | None) -> None:

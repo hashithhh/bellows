@@ -13,21 +13,26 @@ from pathlib import Path
 root, out = Path(sys.argv[1]), Path(sys.argv[2])
 SURVIVORS = {"9-bf16-logits-in-reference"}
 Q, E, R = "src/bellows/model/qwen3.py", "src/bellows/engine.py", "src/bellows/reference.py"
+P = "src/bellows/kv/block_table.py"
 MUTANTS = {
  "1-rope-shift-after-prefill": [(Q, "positions = torch.arange(start, start + t,", "positions = torch.arange(start + (start > 0), start + (start > 0) + t,")],
- "2-kv-next-slot": [(Q, "cache.k[i, :, start:start + t] = k\n                cache.v[i, :, start:start + t] = v", "cache.k[i, :, start + 1:start + 1 + t] = k\n                cache.v[i, :, start + 1:start + 1 + t] = v")],
+ "2-kv-next-slot": [(Q, "self.k[layer, :, self.length:self.length + k.shape[1]] = k\n        self.v[layer, :, self.length:self.length + v.shape[1]] = v", "self.k[layer, :, self.length + 1:self.length + 1 + k.shape[1]] = k\n        self.v[layer, :, self.length + 1:self.length + 1 + v.shape[1]] = v")],
  "3-logits-wrong-position": [(Q, "return logits if all_logits else logits[-1:]", "return logits if all_logits else logits[:1]")],
  "4-eos-not-stopping": [(E, "if token in self.eos_ids and not request.ignore_eos:", "if False:")],
- "5-eos-one-late": [(E, "            next_input = request.prompt_ids\n", "            next_input = request.prompt_ids\n            late = False\n"),
-                    (E, "                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n",
-                        "                if late:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n                late = token in self.eos_ids and not request.ignore_eos\n")],
- "6-eos-one-early": [(E, "                request.events.put(Token(token))\n                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n",
-                         "                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n                request.events.put(Token(token))\n")],
+ "5-eos-one-late": [(E, "        next_input = request.prompt_ids\n", "        next_input = request.prompt_ids\n        late = False\n"),
+                    (E, "            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n",
+                        "            if late:\n                return \"eos\"\n            late = token in self.eos_ids and not request.ignore_eos\n")],
+ "6-eos-one-early": [(E, "            request.events.put(Token(token))\n            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n",
+                         "            if token in self.eos_ids and not request.ignore_eos:\n                return \"eos\"\n            request.events.put(Token(token))\n")],
  "7-max-new-plus-one": [(E, "for n in range(1, request.max_new_tokens + 1):", "for n in range(1, request.max_new_tokens + 2):"),
                         (E, "if n == request.max_new_tokens:", "if n == request.max_new_tokens + 1:")],
  "8-bf16-autocast-in-reference": [(R, "    return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1]\n",
      "    with torch.autocast(device_of(model).type, dtype=torch.bfloat16):\n        return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1].float()\n")],
  "9-bf16-logits-in-reference": [(R, "device=device_of(model)))[-1]\n", "device=device_of(model)))[-1].bfloat16().float()\n")],
+ # Phase 2 (2.2): the paged path, killed only because B1 CPU now also runs through a KVPool.
+ "10-paged-write-wrong-offset": [(P, "offsets = positions % bs", "offsets = (positions + 1) % bs")],
+ "11-paged-gather-in-id-order": [(P, "index = torch.tensor(self.block_ids[", "index = torch.tensor(sorted(self.block_ids)[")],
+ "12-paged-reads-unwritten-tail": [(P, "g.shape[3])[:, :n]", "g.shape[3])")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:

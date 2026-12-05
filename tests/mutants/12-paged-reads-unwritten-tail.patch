@@ -1,0 +1,13 @@
+diff --git a/src/bellows/kv/block_table.py b/src/bellows/kv/block_table.py
+index ed54f56..42f4e6d 100644
+--- a/src/bellows/kv/block_table.py
++++ b/src/bellows/kv/block_table.py
+@@ -52,7 +52,7 @@ class PagedKVCache:
+         # [blocks, kv_heads, bs, D] → [kv_heads, blocks·bs, D], then drop the unwritten tail of
+         # the last block.
+         g = blocks[index]
+-        return g.permute(1, 0, 2, 3).reshape(g.shape[1], -1, g.shape[3])[:, :n]
++        return g.permute(1, 0, 2, 3).reshape(g.shape[1], -1, g.shape[3])
+ 
+     def write(self, layer: int, k: torch.Tensor, v: torch.Tensor) -> None:
+         t = k.shape[1]

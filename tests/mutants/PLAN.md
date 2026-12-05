@@ -51,3 +51,19 @@ the R-by-O comparison covers the same fault. Reported as 8/9 with B1's CPU tier 
 
 A first version of mutant 7 changed only the loop's break test, which the loop bound already
 enforced: an equivalent mutant. It now raises the bound too.
+
+## Re-run after step 2.2 (2026-12-06)
+
+2.2 moved the model's cache access behind `reserve/past/write/advance` and the engine's loop into
+`_decode`, so mutants 2 and 4–7 had to be regenerated against the new text (same faults, new
+anchors). B1 CPU now runs twice, through the Phase 1 cache and through a `KVPool` (block size 4),
+and three paged-path mutants were added. Score: **11/11 killed** (`scripts/run_mutants.sh
+tests/b1/test_b1_cpu.py`, clean checkout, CPU). Survivor 9 unchanged.
+
+| Patch | Killed by |
+|---|---|
+| 1, 3–8 | both `[contiguous]` and `[paged]` |
+| 2-kv-next-slot (contiguous cache only) | `[contiguous]` |
+| 10-paged-write-wrong-offset | `[paged]` |
+| 11-paged-gather-in-id-order (only wrong once ids are not ascending, i.e. after the first request frees its blocks) | `[paged]` |
+| 12-paged-reads-unwritten-tail | `[paged]` |

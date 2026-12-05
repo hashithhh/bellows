@@ -126,6 +126,23 @@ class KVCache:
     def __len__(self) -> int:
         return self.length
 
+    # The cache protocol (docs/specs/kv-block-table.md), shared with the paged cache so that
+    # forward() does not care which one it has.
+    def reserve(self, t: int) -> None:
+        if self.length + t > self.max_len:
+            raise ValueError(f"cache holds {self.length} of {self.max_len} tokens; "
+                             f"{t} more do not fit")
+
+    def past(self, layer: int) -> tuple[torch.Tensor, torch.Tensor]:
+        return self.k[layer, :, :self.length], self.v[layer, :, :self.length]
+
+    def write(self, layer: int, k: torch.Tensor, v: torch.Tensor) -> None:
+        self.k[layer, :, self.length:self.length + k.shape[1]] = k
+        self.v[layer, :, self.length:self.length + v.shape[1]] = v
+
+    def advance(self, t: int) -> None:
+        self.length += t
+
 
 class Attention(torch.nn.Module):
     def __init__(self, w: dict[str, torch.Tensor], c: Qwen3Config):
@@ -238,13 +255,14 @@ class Qwen3(torch.nn.Module):
             raise ValueError(f"token ids must lie in [0, {self.config.vocab_size}), got {lo}..{hi}")
 
     @torch.no_grad()
-    def forward(self, input_ids: torch.Tensor, cache: KVCache | None = None,
+    def forward(self, input_ids: torch.Tensor, cache=None,
                 *, all_logits: bool = False) -> torch.Tensor:
+        """`cache` is a KVCache, a kv.block_table.PagedKVCache or None."""
         self.check_ids(input_ids)
         t = input_ids.numel()
         start = 0 if cache is None else len(cache)
-        if cache is not None and start + t > cache.max_len:
-            raise ValueError(f"cache holds {start} of {cache.max_len} tokens; {t} more do not fit")
+        if cache is not None:
+            cache.reserve(t)  # before any compute: too long or no free blocks fails here
 
         positions = torch.arange(start, start + t, device=self.device, dtype=torch.float)
         angles = positions[:, None] * self.inv_freq[None, :]
@@ -256,15 +274,14 @@ class Qwen3(torch.nn.Module):
         for i, layer in enumerate(self.layers):
             past_k = past_v = None
             if cache is not None and start > 0:
-                past_k, past_v = cache.k[i, :, :start], cache.v[i, :, :start]
+                past_k, past_v = cache.past(i)
             x, k, v = layer(x, cos, sin, past_k, past_v)
             new_kv.append((k, v))
         # Write the cache only after every layer succeeded, so a failure leaves it as it was.
         if cache is not None:
             for i, (k, v) in enumerate(new_kv):
-                cache.k[i, :, start:start + t] = k
-                cache.v[i, :, start:start + t] = v
-            cache.length = start + t
+                cache.write(i, k, v)
+            cache.advance(t)
         # The head runs on every row, then slices: a one-row matmul may round differently from
         # the full one, and M3 asks for the last row bit for bit.
         logits = F.linear(self.norm(x), self.lm_head)
