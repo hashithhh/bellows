@@ -1,15 +1,15 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index 633e831..850e658 100644
+index df565b8..7bae5a0 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -264,8 +264,8 @@ class Qwen3(torch.nn.Module):
-         # Write the cache only after every layer succeeded, so a failure leaves it as it was.
-         if cache is not None:
-             for i, (k, v) in enumerate(new_kv):
--                cache.k[i, :, start:start + t] = k
--                cache.v[i, :, start:start + t] = v
-+                cache.k[i, :, start + 1:start + 1 + t] = k
-+                cache.v[i, :, start + 1:start + 1 + t] = v
-             cache.length = start + t
-         # The head runs on every row, then slices: a one-row matmul may round differently from
-         # the full one, and M3 asks for the last row bit for bit.
+@@ -139,8 +139,8 @@ class KVCache:
+         return self.k[layer, :, :self.length], self.v[layer, :, :self.length]
+ 
+     def write(self, layer: int, k: torch.Tensor, v: torch.Tensor) -> None:
+-        self.k[layer, :, self.length:self.length + k.shape[1]] = k
+-        self.v[layer, :, self.length:self.length + v.shape[1]] = v
++        self.k[layer, :, self.length + 1:self.length + 1 + k.shape[1]] = k
++        self.v[layer, :, self.length + 1:self.length + 1 + v.shape[1]] = v
+ 
+     def advance(self, t: int) -> None:
+         self.length += t
