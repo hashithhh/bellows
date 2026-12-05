@@ -44,8 +44,8 @@ class StepScore:
 
 | # | Invariant | Test |
 |---|---|---|
-| R1 | Refuses a model whose floating-point weights (parameters and buffers) are not all fp32 | `test_r1_refuses_non_fp32` |
-| R2 | No cache, full recompute: every model call has no cache and the whole sequence so far; one call per step | `test_r2_greedy_recomputes_everything`, `test_r2_score_recomputes_everything` |
+| R1 | Refuses a model whose floating-point weights (parameters and buffers) are not all fp32, including an fp32 model with a single bf16 parameter or buffer | `test_r1_refuses_non_fp32` (3 cases) |
+| R2 | No cache, full recompute: every model call has no cache and exactly the sequence so far (prompt plus tokens before that step); one call per step; no cache is ever created | `test_r2_greedy_recomputes_everything`, `test_r2_score_recomputes_everything` |
 | R3 | `greedy` equals the transformers oracle's greedy tokens (fp32, forward + argmax, no `generate()`) | `test_r3_greedy_matches_oracle` |
 | R4 | Scoring its own greedy output: every step's token is its top-1 | `test_r4_score_of_greedy_is_top1` |
 | R5 | `score` on an arbitrary continuation matches oracle logits at every prefix | `test_r5_score_matches_oracle_on_any_continuation` |

@@ -43,31 +43,57 @@ def oracle_greedy(tiny_checkpoint, oracle, tiny_prompts):
 
 
 def spy_on(monkeypatch, model):
-    """Record (sequence length, cache argument) for every forward call the reference makes."""
+    """Record (exact input ids, cache argument) for every forward call the reference makes, and
+    make cache creation fail: the no-cache path must never allocate one behind the public call."""
     calls, real = [], model.forward
 
     def spy(input_ids, cache=None, *args, **kwargs):
-        calls.append((int(input_ids.numel()), cache))
+        calls.append((input_ids.tolist(), cache))
         return real(input_ids, cache, *args, **kwargs)
 
+    def no_cache(*args, **kwargs):
+        raise AssertionError("reference.py created a KV cache")
+
     monkeypatch.setattr(model, "forward", spy)
+    monkeypatch.setattr(model, "new_cache", no_cache)
     return calls
 
 
-def test_r1_refuses_non_fp32(tiny_checkpoint, tiny_prompts):
-    m16 = qwen3.load(tiny_checkpoint, dtype=torch.bfloat16)
+def one_bf16_parameter(model):
+    # The last parameter, so a check of the first parameter's dtype alone is not enough.
+    *_, last = model.parameters()
+    last.data = last.data.to(torch.bfloat16)
+    return model
+
+
+def one_bf16_buffer(model):
+    model.register_buffer("probe", torch.zeros(1, dtype=torch.bfloat16))
+    return model
+
+
+@pytest.mark.parametrize(
+    "variant",
+    [
+        lambda path: qwen3.load(path, dtype=torch.bfloat16),
+        lambda path: one_bf16_parameter(qwen3.load(path, dtype=torch.float32)),
+        lambda path: one_bf16_buffer(qwen3.load(path, dtype=torch.float32)),
+    ],
+    ids=["all-bf16", "one-bf16-parameter", "one-bf16-buffer"],
+)
+def test_r1_refuses_non_fp32(tiny_checkpoint, tiny_prompts, variant):
+    bad = variant(tiny_checkpoint)
     p = tiny_prompts[2]
     with pytest.raises(ValueError):
-        reference.greedy(m16, p, 4)
+        reference.greedy(bad, p, 4)
     with pytest.raises(ValueError):
-        reference.score(m16, p, [1, 2])
+        reference.score(bad, p, [1, 2])
 
 
 def test_r2_greedy_recomputes_everything(model, tiny_prompts, monkeypatch):
     p = tiny_prompts[1]
     calls = spy_on(monkeypatch, model)
-    reference.greedy(model, p, 6)
-    assert [n for n, _ in calls] == [len(p) + i for i in range(6)]
+    out = reference.greedy(model, p, 6)
+    assert [ids for ids, _ in calls] == [p + out[:i] for i in range(6)]
     assert all(c is None for _, c in calls)
 
 
@@ -75,7 +101,7 @@ def test_r2_score_recomputes_everything(model, tiny_prompts, monkeypatch):
     p, cont = tiny_prompts[1], [5, 6, 7, 8]
     calls = spy_on(monkeypatch, model)
     reference.score(model, p, cont)
-    assert [n for n, _ in calls] == [len(p) + i for i in range(len(cont))]
+    assert [ids for ids, _ in calls] == [p + cont[:i] for i in range(len(cont))]
     assert all(c is None for _, c in calls)
 
 
