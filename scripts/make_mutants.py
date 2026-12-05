@@ -1,0 +1,43 @@
+"""Regenerate the real B1 mutants (tests/mutants/<n>-<name>.patch) against the Phase 1 modules.
+
+Run from a clean checkout: python scripts/make_mutants.py . tests/mutants
+Each mutant is a list of exact (file, old, new) replacements; each old text must occur once. A
+mutant listed in SURVIVORS is written to tests/mutants/survivors/, outside the runner's glob,
+because the B1 CPU test does not kill it (see tests/mutants/PLAN.md).
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+root, out = Path(sys.argv[1]), Path(sys.argv[2])
+SURVIVORS = {"9-bf16-logits-in-reference"}
+Q, E, R = "src/bellows/model/qwen3.py", "src/bellows/engine.py", "src/bellows/reference.py"
+MUTANTS = {
+ "1-rope-shift-after-prefill": [(Q, "positions = torch.arange(start, start + t,", "positions = torch.arange(start + (start > 0), start + (start > 0) + t,")],
+ "2-kv-next-slot": [(Q, "cache.k[i, :, start:start + t] = k\n                cache.v[i, :, start:start + t] = v", "cache.k[i, :, start + 1:start + 1 + t] = k\n                cache.v[i, :, start + 1:start + 1 + t] = v")],
+ "3-logits-wrong-position": [(Q, "return logits if all_logits else logits[-1:]", "return logits if all_logits else logits[:1]")],
+ "4-eos-not-stopping": [(E, "if token in self.eos_ids and not request.ignore_eos:", "if False:")],
+ "5-eos-one-late": [(E, "            next_input = request.prompt_ids\n", "            next_input = request.prompt_ids\n            late = False\n"),
+                    (E, "                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n",
+                        "                if late:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n                late = token in self.eos_ids and not request.ignore_eos\n")],
+ "6-eos-one-early": [(E, "                request.events.put(Token(token))\n                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n",
+                         "                if token in self.eos_ids and not request.ignore_eos:\n                    self._finish(request, \"eos\", None, t_first)\n                    return\n                request.events.put(Token(token))\n")],
+ "7-max-new-plus-one": [(E, "for n in range(1, request.max_new_tokens + 1):", "for n in range(1, request.max_new_tokens + 2):"),
+                        (E, "if n == request.max_new_tokens:", "if n == request.max_new_tokens + 1:")],
+ "8-bf16-autocast-in-reference": [(R, "    return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1]\n",
+     "    with torch.autocast(device_of(model).type, dtype=torch.bfloat16):\n        return model(torch.tensor(list(ids), dtype=torch.long, device=device_of(model)))[-1].float()\n")],
+ "9-bf16-logits-in-reference": [(R, "device=device_of(model)))[-1]\n", "device=device_of(model)))[-1].bfloat16().float()\n")],
+}
+for name, edits in MUTANTS.items():
+    for path, a, b in edits:
+        p = root / path
+        text = p.read_text()
+        assert text.count(a) == 1, (name, a)
+        p.write_text(text.replace(a, b))
+    diff = subprocess.run(["git", "diff"], cwd=root, capture_output=True, text=True, check=True).stdout
+    target = out / "survivors" if name in SURVIVORS else out
+    target.mkdir(exist_ok=True)
+    (target / f"{name}.patch").write_text(diff)
+    subprocess.run(["git", "checkout", "-q", "src"], cwd=root, check=True)
+    print(name, len(diff.splitlines()))

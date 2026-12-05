@@ -1,0 +1,149 @@
+"""The engine thread: owns the model and the KV cache, serves one request at a time (Phase 1).
+
+Spec: docs/specs/engine.md. ADR-009: only this thread touches the model, so a forward pass never
+blocks the server's event loop and the cache needs no lock. Callers talk to it through queues:
+`submit` puts a Request on the inbox, and the engine pushes Token events, then one Done, onto
+that request's own queue.
+"""
+
+from __future__ import annotations
+
+import itertools
+import queue
+import threading
+import time
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass, field
+
+import torch
+
+_STOP = object()  # wakes the engine thread when it is waiting on an empty inbox
+
+
+@dataclass(frozen=True)
+class Token:
+    token_id: int
+
+
+@dataclass(frozen=True)
+class Done:
+    reason: str  # "eos" | "length" | "error" | "cancelled"
+    error: str | None
+    t_submit: float
+    t_first_token: float | None
+    t_done: float
+
+
+@dataclass
+class Request:
+    id: int
+    prompt_ids: list[int]
+    max_new_tokens: int
+    ignore_eos: bool
+    t_submit: float
+    events: queue.Queue = field(default_factory=queue.Queue)
+
+
+class Engine:
+    def __init__(self, model, *, max_len: int, eos_ids: Collection[int]):
+        self.model = model
+        self.max_len = max_len
+        self.eos_ids = frozenset(int(i) for i in eos_ids)
+        self.vocab_size = model.config.vocab_size
+        self.device = next(model.parameters()).device
+        self._inbox: queue.Queue = queue.Queue()
+        self._ids = itertools.count()
+        self._thread: threading.Thread | None = None
+        self._stopping = threading.Event()
+        # Guards the open/closed state together with the put onto the inbox, so no request can
+        # land on the inbox after the engine thread has drained it for the last time.
+        self._lock = threading.Lock()
+        self._open = False
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                raise RuntimeError("engine already started")
+            self._thread = threading.Thread(target=self._run, name="bellows-engine", daemon=True)
+            self._open = True
+            self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        with self._lock:
+            self._open = False
+        self._stopping.set()
+        self._inbox.put(_STOP)
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def is_alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def submit(self, prompt_ids: Sequence[int], max_new_tokens: int, *,
+               ignore_eos: bool = False) -> Request:
+        prompt = [int(t) for t in prompt_ids]
+        # Validate here, on the caller's thread, so a bad request never reaches the engine (F1).
+        if not prompt:
+            raise ValueError("prompt_ids is empty")
+        if max_new_tokens < 1:
+            raise ValueError(f"max_new_tokens must be at least 1, got {max_new_tokens}")
+        bad = [t for t in prompt if not 0 <= t < self.vocab_size]
+        if bad:
+            raise ValueError(f"token ids outside [0, {self.vocab_size}): {bad[:5]}")
+        if len(prompt) + max_new_tokens > self.max_len:
+            raise ValueError(f"{len(prompt)} prompt + {max_new_tokens} new tokens exceed "
+                             f"max_len {self.max_len}")
+        with self._lock:
+            if not self._open:
+                raise RuntimeError("engine is not running")
+            request = Request(next(self._ids), prompt, max_new_tokens, ignore_eos,
+                              time.perf_counter())
+            self._inbox.put(request)
+        return request
+
+    # Everything below runs on the engine thread only.
+
+    def _run(self) -> None:
+        while not self._stopping.is_set():
+            request = self._inbox.get()
+            if request is _STOP:
+                break
+            self._serve(request)
+        while True:  # stop() closed the inbox first, so this drain sees every queued request
+            try:
+                request = self._inbox.get_nowait()
+            except queue.Empty:
+                return
+            if request is not _STOP:
+                self._finish(request, "cancelled", None, None)
+
+    def _serve(self, request: Request) -> None:
+        t_first = None
+        try:
+            # Phase 1: a fresh cache per request, sized for this request only (E6).
+            cache = self.model.new_cache(len(request.prompt_ids) + request.max_new_tokens)
+            next_input = request.prompt_ids
+            for n in range(1, request.max_new_tokens + 1):
+                if self._stopping.is_set():
+                    self._finish(request, "cancelled", None, t_first)
+                    return
+                ids = torch.tensor(next_input, dtype=torch.long, device=self.device)
+                # argmax returns the first maximal index: ties go to the lowest id, as in the
+                # reference (ADR-010).
+                token = int(torch.argmax(self.model(ids, cache)[-1]))
+                if t_first is None:
+                    t_first = time.perf_counter()
+                request.events.put(Token(token))
+                if token in self.eos_ids and not request.ignore_eos:
+                    self._finish(request, "eos", None, t_first)
+                    return
+                if n == request.max_new_tokens:
+                    break
+                next_input = [token]
+            self._finish(request, "length", None, t_first)
+        except Exception as e:  # one request's failure must not take the engine down (E5)
+            self._finish(request, "error", f"{type(e).__name__}: {e}", t_first)
+
+    @staticmethod
+    def _finish(request: Request, reason: str, error: str | None, t_first: float | None) -> None:
+        request.events.put(Done(reason, error, request.t_submit, t_first, time.perf_counter()))
