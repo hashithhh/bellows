@@ -1,0 +1,39 @@
+{"id": "gate-00", "prompt": "The capital of France is"}
+{"id": "gate-01", "prompt": "1, 2, 3, 4, 5,"}
+{"id": "gate-02", "prompt": "Once upon a time"}
+{"id": "gate-03", "prompt": "def fibonacci(n):"}
+{"id": "gate-04", "prompt": "The quick brown fox"}
+{"id": "gate-05", "prompt": "Water boils at"}
+{"id": "gate-06", "prompt": "Translate to French: Good morning, how are you?\nFrench:"}
+{"id": "gate-07", "prompt": "Q: What is 17 times 23?\nA:"}
+{"id": "gate-08", "prompt": "A list of five fruits:\n1."}
+{"id": "gate-09", "prompt": "In machine learning, overfitting means"}
+{"id": "gate-10", "prompt": "SELECT name, COUNT(*) FROM orders"}
+{"id": "gate-11", "prompt": "The three primary colours of light are"}
+{"id": "gate-12", "prompt": "Dear hiring manager,\n\nI am writing to apply for"}
+{"id": "gate-13", "prompt": "Photosynthesis is the process by which"}
+{"id": "gate-14", "prompt": "Here is a haiku about winter:\n"}
+{"id": "gate-15", "prompt": "The difference between a process and a thread is that"}
+{"id": "gate-16", "prompt": "Ingredients for pancakes:\n-"}
+{"id": "gate-17", "prompt": "The year 1969 is remembered because"}
+{"id": "gate-18", "prompt": "To reverse a linked list in place, you"}
+{"id": "gate-19", "prompt": "Der schnelle braune Fuchs springt"}
+{"id": "gate-20", "prompt": "東京は日本の"}
+{"id": "gate-21", "prompt": "{\"name\": \"Alice\", \"age\": 30, \"city\":"}
+{"id": "gate-22", "prompt": "the the the the the the the the the the"}
+{"id": "gate-23", "prompt": "A good unit test should be"}
+{"id": "gate-24", "prompt": "The village of Harrowmere sat at the bend of a slow brown river, and for most of its history nothing much happened there. The mill turned, the ferry crossed twice a day, and the schoolteacher kept a ledger of every child who had ever learned to read under her roof. In the spring of the flood year the river rose faster than anyone could remember. The ferryman tied his boat to the church railings, the miller carried sacks of grain up to the loft, and the schoolteacher wrapped her ledger in oilcloth and climbed onto the roof of the schoolhouse with it held against her chest. By the third day the water had reached the second step of the church, and people began to talk about leaving. "}
+{"id": "gate-25", "prompt": "A hash table stores key-value pairs in an array of buckets. To insert a key, the table computes a hash of the key, reduces it modulo the number of buckets, and places the pair in that bucket. Two keys can land in the same bucket; this is called a collision. Separate chaining handles collisions by keeping a small list in each bucket, while open addressing probes for the next free slot. As the table fills up, the load factor rises and lookups slow down, so most implementations grow the array and rehash every key once the load factor passes a threshold such as 0.75. Growing by doubling keeps the amortised cost of an insert constant. "}
+{"id": "gate-26", "prompt": "Meeting notes, platform team, Tuesday.\n1. The deploy pipeline failed twice last week because the integration tests timed out on the shared runner. Priya proposed moving them to a dedicated runner; Tomas worried about cost. Decision: try a dedicated runner for two weeks and measure.\n2. The on-call rotation has three gaps in January. Volunteers: Ana for the 6th, Li for the 13th; the 20th is still open.\n3. The database migration is blocked on the schema review. Owner: Marco. Target: end of next sprint.\n4. Any other business: the coffee machine on floor two is broken again.\n"}
+{"id": "gate-27", "prompt": "def merge_sorted(a, b):\n    \"\"\"Merge two sorted lists into one sorted list.\"\"\"\n    i, j = 0, 0\n    out = []\n    while i < len(a) and j < len(b):\n        if a[i] <= b[j]:\n            out.append(a[i])\n            i += 1\n        else:\n            out.append(b[j])\n            j += 1\n"}
+{"id": "gate-28", "prompt": "#include <stdio.h>\n\nint fib(int n) {\n    if (n < 2) return n;\n    return fib(n - 1) + fib(n - 2);\n}\n\nint main(void) {\n    for (int i = 0; i < 10; i++) {\n"}
+{"id": "gate-29", "prompt": "A hash table stores key-value pairs in an array of buckets. To insert a key, the table computes a hash of the key, reduces it modulo the number of buckets, and places the pair in that bucket. Two keys can land in the same bucket; this is called a collision. Separate chaining handles collisions by keeping a small list in each bucket, while open addressing probes for the next free slot. As the table fills up, the load factor rises and lookups slow down, so most implementations grow the array and rehash every key once the load factor passes a threshold such as 0.75. Growing by doubling keeps the amortised cost of an insert constant. The main trade-off between chaining and open addressing is"}
+{"id": "gate-30", "prompt": "The village of Harrowmere sat at the bend of a slow brown river, and for most of its history nothing much happened there. The mill turned, the ferry crossed twice a day, and the schoolteacher kept a ledger of every child who had ever learned to read under her roof. In the spring of the flood year the river rose faster than anyone could remember. The ferryman tied his boat to the church railings, the miller carried sacks of grain up to the loft, and the schoolteacher wrapped her ledger in oilcloth and climbed onto the roof of the schoolhouse with it held against her chest. By the third day the water had reached the second step of the church, and people began to talk about leaving. The village of Harrowmere sat at the bend of a slow brown river, and for most of its history nothing much happened there. The mill turned, the ferry crossed twice a day, and the schoolteacher kept a ledger of every child who had ever learned to read under her roof. In the spring of the flood year the river rose faster than anyone could remember. The ferryman tied his boat to the church railings, the miller carried sacks of grain up to the loft, and the schoolteacher wrapped her ledger in oilcloth and climbed onto the roof of the schoolhouse with it held against her chest. By the third day the water had reached the second step of the church, and people began to talk about leaving. When the water finally began to fall,"}
+{"id": "gate-31", "prompt": "Meeting notes, platform team, Tuesday.\n1. The deploy pipeline failed twice last week because the integration tests timed out on the shared runner. Priya proposed moving them to a dedicated runner; Tomas worried about cost. Decision: try a dedicated runner for two weeks and measure.\n2. The on-call rotation has three gaps in January. Volunteers: Ana for the 6th, Li for the 13th; the 20th is still open.\n3. The database migration is blocked on the schema review. Owner: Marco. Target: end of next sprint.\n4. Any other business: the coffee machine on floor two is broken again.\nSummary of action items:\n-"}
+{"id": "gate-32", "prompt": "Hello"}
+{"id": "gate-33", "prompt": "The museum closes at six on weekdays, but on Saturdays it stays open until"}
+{"id": "gate-34", "prompt": "The museum closes at six on weekdays, but on Saturdays it stays open late until"}
+{"id": "gate-35", "prompt": "The museum closes at six on weekdays, but on Saturdays it always stays open late until"}
+{"id": "gate-36", "prompt": "Our train left the old station nearly twenty minutes late, so by the time we finally reached the rocky northern coast the soft evening light was already fading and the"}
+{"id": "gate-37", "prompt": "Our train left the old station nearly twenty minutes late, so by the time we finally reached the rocky northern coast the soft evening light was already fading fast and the"}
+{"id": "gate-38", "prompt": "Our train left the old station nearly twenty minutes late, so by the time we finally reached the rocky northern coast the soft evening light was already fading quite fast and the"}
