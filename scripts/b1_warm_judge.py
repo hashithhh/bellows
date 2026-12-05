@@ -1,0 +1,128 @@
+"""ADR-017 (proposed): judge the cache-hit ("warm") streams of a B1 prefix-cache run by R and O.
+
+B9.md §1 sends each gate prompt twice with the prefix cache on: the ignore_eos=true stream runs
+cold, the ignore_eos=false stream reuses its blocks. B1 judges only the cold stream by R and O,
+and §8 then demands the warm stream equal it. In bf16 the warm stream prefills a shorter tail,
+a different computation, so a near-tie can flip without a bug (results/b1-bf16-prefix-20261206).
+
+This script takes such a run's recorded bytes (captures.json) and judges every warm stream the
+way B1 judges a cold one: E-by-R and E-by-O with the run's ε, each stream stopping at its own
+first EOS. It runs fresh R and O parties (fp32), so it needs the GPU lock, not the power cap: it
+times nothing. It does not change the run's registered verdict; until Hashith accepts ADR-017
+its output is evidence for that decision, not a B1 result.
+
+    scripts/with_gpu_lock.sh .venv/bin/python -m scripts.b1_warm_judge RUN_DIR OUT_DIR \
+        --model-dir DIR --epsilon E
+"""
+
+import argparse
+import base64
+import json
+from pathlib import Path
+
+from scripts import b1_gpu as gpu
+from scripts import b1_run_support as support
+
+
+def warm_stream(record, vocab_size):
+    """(tokens, reason) of a recorded ignore_eos=false response, or None if malformed."""
+    harness = gpu.support_harness()
+    tokens = gpu.parse_capture(record, vocab_size)
+    if tokens is None:
+        return None
+    lines, _ = harness.split_lines(base64.b64decode(record["body"]), final=True)
+    _, final = harness.read_events([x.decode("utf-8") for x in lines], vocab_size,
+                                   max_tokens=gpu.NEW_TOKENS)
+    return tokens, final.get("reason")
+
+
+def judge(cases, r_score, o_score, eps, eos_ids):
+    """Per prompt: the warm stream judged like a cold one. `cases` are dicts with name,
+    prompt_ids, warm (tokens or None) and reason. A warm stream passes when it is well formed,
+    has no divergence at or above ε against R and against O, and stops exactly at its own first
+    EOS (or runs the full length with none)."""
+    harness = gpu.support_harness()
+    rows = []
+    for case in cases:
+        row = {"prompt": case["name"]}
+        warm = case["warm"]
+        if warm is None:
+            row.update(ok=False, problem="malformed warm stream")
+            rows.append(row)
+            continue
+        ids = case["prompt_ids"]
+        first = next((i for i, t in enumerate(warm) if t in eos_ids), None)
+        want_len = gpu.NEW_TOKENS if first is None else first + 1
+        want_reason = "length" if first is None else "eos"
+        row["eos_ok"] = len(warm) == want_len and case["reason"] == want_reason
+        row["e_by_r"] = harness.compare(r_score(ids, warm), eps, warm)
+        row["e_by_o"] = harness.compare(o_score(ids, warm), eps, warm)
+        failing = [c for c in ("e_by_r", "e_by_o")
+                   if row[c]["divergences"] or row[c]["incomplete"] or row[c]["nonfinite_steps"]]
+        row["failing"] = failing
+        row["ok"] = row["eos_ok"] and not failing
+        for c in ("e_by_r", "e_by_o"):
+            row[c].pop("per_step")  # bulky; the parties' raw scores stay in work/
+        rows.append(row)
+    return {"prompts": rows,
+            "summary": {"verdict": "pass" if all(r["ok"] for r in rows) else "fail",
+                        "failing": [r["prompt"] for r in rows if not r["ok"]],
+                        "allowed_near_ties": sum(len(r[c]["allowed_near_ties"])
+                                                 for r in rows if "e_by_r" in r
+                                                 for c in ("e_by_r", "e_by_o")),
+                        "largest_allowed_margin": max(
+                            (t["margin"] for r in rows if "e_by_r" in r
+                             for c in ("e_by_r", "e_by_o") for t in r[c]["allowed_near_ties"]),
+                            default=None),
+                        "epsilon": eps}}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--epsilon", type=float, required=True)
+    args = parser.parse_args(argv)
+
+    run = json.loads((args.run_dir / "b1.json").read_text())
+    if not run.get("kv_cache", {}).get("prefix_cache"):
+        raise ValueError(f"{args.run_dir} is not a prefix-cache run")
+    captures = {(c["prompt"], c["ignore_eos"]): c
+                for c in json.loads((args.run_dir / "captures.json").read_text())}
+    codec = gpu.Codec(args.model_dir)
+    prompts = [(r["id"], r["prompt"]) for r in map(json.loads, gpu.GATE.read_text().splitlines())]
+    cases = []
+    for name, text in prompts:
+        parsed = warm_stream(captures[text, False], gpu.VOCAB_SIZE)
+        cases.append({"name": name, "prompt_ids": codec.encode(text),
+                      "warm": None if parsed is None else parsed[0],
+                      "reason": None if parsed is None else parsed[1]})
+
+    out = args.out_dir
+    work = out / "work"
+    work.mkdir(parents=True)
+    party_cases = [{"prompt_ids": c["prompt_ids"], "e_tokens": c["warm"], "r_tokens": None}
+                   for c in cases]
+    r_config = work / "r.json"
+    r_config.write_text(json.dumps({"model_dir": str(args.model_dir), "cases": party_cases,
+                                    "new_tokens": gpu.NEW_TOKENS, "out": str(work / "r-out.json")}))
+    process, evidence = gpu.party(out, "R", "judge_r_entry", "math", "fp32", r_config)
+    support.finish_party(process, evidence, backend="math", dtype="fp32")
+    o_config = work / "o.json"
+    o_config.write_text(json.dumps({"model_dir": str(args.model_dir), "cases": party_cases,
+                                    "out": str(work / "o-out.json")}))
+    process, evidence = gpu.party(out, "O", "judge_o_entry", "math", "fp32", o_config)
+    support.finish_party(process, evidence, backend="math", dtype="fp32")
+
+    r_score = gpu.stored_judge(support.read_json(work / "r-out.json")["scores"])
+    o_score = gpu.stored_judge(support.read_json(work / "o-out.json")["scores"])
+    result = judge(cases, r_score, o_score, args.epsilon, set(gpu.EOS_IDS))
+    result["source_run"] = str(args.run_dir)
+    support.write_json(out / "warm.json", result)
+    print(json.dumps(result["summary"], indent=1))
+    return 0 if result["summary"]["verdict"] == "pass" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
