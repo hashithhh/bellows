@@ -184,6 +184,28 @@ def test_c7_engine_prefix(lively_checkpoint, lively_cases):
         off.stop()
 
 
+def test_c9_engine_under_eviction(lively_checkpoint, lively_cases):
+    """2.3 through the engine: a pool too small to keep every prompt's blocks. Older cached
+    blocks are evicted, outputs stay the oracle's, a warm request still reuses its own blocks
+    (matched blocks are referenced, so never evictable), and nothing leaks."""
+    lively = qwen3.load(lively_checkpoint, dtype=torch.float32)
+    pool = KVPool(lively.config, 20, block_size=BS, dtype=lively.dtype, device="cpu")
+    eng = engine_mod.Engine(lively, max_len=128, eos_ids=(), kv_pool=pool, prefix_cache=True)
+    eng.start()
+    try:
+        for prompt, expected in lively_cases:
+            for warm in (False, True):
+                got, done = drain(eng.submit(prompt, len(expected), ignore_eos=True))
+                assert got == expected and done.reason == "length", (warm, len(prompt))
+                if warm:
+                    assert eng.stats["prefix_hits_per_request"][-1] == (len(prompt) - 1) // BS
+        per_request = eng.stats["prefix_evictions_per_request"]
+        assert len(per_request) == 2 * len(lively_cases)
+        assert sum(per_request) == eng.prefix.evictions > 0
+        assert pool.allocator.num_free + eng.prefix.num_evictable == 20
+    finally:
+        eng.stop()
+
 def test_c8_random_accounting():
     rng = random.Random(1)
     alloc = BlockAllocator(20)

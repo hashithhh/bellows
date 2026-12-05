@@ -72,7 +72,8 @@ class Engine:
             raise ValueError("prefix_cache needs a kv_pool")
         # Owned by the engine thread like the pool; others only read the counters.
         self.prefix = PrefixCache(kv_pool.allocator, kv_pool.block_size) if prefix_cache else None
-        self.stats = {"prefix_hit_blocks": 0, "prefix_hits_per_request": []}
+        self.stats = {"prefix_hit_blocks": 0, "prefix_hits_per_request": [],
+                      "prefix_evictions_per_request": []}
         self.max_len = max_len
         self.eos_ids = frozenset(int(i) for i in eos_ids)
         self.vocab_size = model.config.vocab_size
@@ -164,6 +165,7 @@ class Engine:
     def _serve(self, request: Request) -> None:
         timing = {"t_first": None, "tokens": []}
         cache = None
+        evicted_before = self.prefix.evictions if self.prefix is not None else 0
         try:
             # A fresh cache per request, sized for this request only (E6).
             size = len(request.prompt_ids) + request.max_new_tokens
@@ -188,6 +190,9 @@ class Engine:
                 held = (list(request.prompt_ids) + timing["tokens"])[:len(cache)]
                 self.prefix.register(cache.block_ids, held)
             cache.release()
+        if self.prefix is not None:  # 2.3: cached blocks this request's allocations evicted
+            self.stats["prefix_evictions_per_request"].append(self.prefix.evictions
+                                                              - evicted_before)
         self._finish(request, reason, error, timing["t_first"])
 
     def _decode(self, request: Request, cache, timing: dict) -> str:

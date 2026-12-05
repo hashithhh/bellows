@@ -405,13 +405,17 @@ def command_run(args):
 def prefix_hits(stats_file, prompts, codec):
     """B9.md §1: each prompt is sent twice in a row (ignore_eos true, then false); the second
     must reuse every full block of the prompt but the last token's."""
-    hits = json.loads(Path(stats_file).read_text())["prefix_hits_per_request"]
-    if len(hits) != 2 * len(prompts):
+    stats = json.loads(Path(stats_file).read_text())
+    hits, evicted = stats["prefix_hits_per_request"], stats["prefix_evictions_per_request"]
+    if len(hits) != 2 * len(prompts) or len(evicted) != len(hits):
         raise RuntimeError(f"{len(hits)} requests recorded, expected {2 * len(prompts)}")
     rows = []
-    for (name, text), cold, warm in zip(prompts, hits[::2], hits[1::2]):
+    for i, (name, text) in enumerate(prompts):
         want = (len(codec.encode(text)) - 1) // KV_BLOCK_SIZE
-        rows.append({"prompt": name, "cold": cold, "warm": warm, "warm_required": want})
+        # Evictions are recorded, not judged: 2.3 shows up as cold prompts that still pass.
+        rows.append({"prompt": name, "cold": hits[2 * i], "warm": hits[2 * i + 1],
+                     "warm_required": want, "cold_evictions": evicted[2 * i],
+                     "warm_evictions": evicted[2 * i + 1]})
     short = [r for r in rows if r["warm"] < r["warm_required"]]
     if short:
         raise RuntimeError(f"warm requests reused too few blocks: {short[:3]}")

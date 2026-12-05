@@ -42,6 +42,8 @@ class PrefixCache:
 
 `Engine(..., kv_pool=pool, prefix_cache=True)` matches each prompt, registers the request's full
 blocks when it ends, and counts reused blocks in `engine.stats["prefix_hit_blocks"]` (cumulative).
+Per request it records `prefix_hits_per_request` and `prefix_evictions_per_request` (cached
+blocks evicted by that request's allocations).
 `Engine.clear_prefix_cache()` runs `clear()` on the engine thread and returns when done.
 
 ## Semantics
@@ -71,6 +73,7 @@ blocks when it ends, and counts reused blocks in `engine.stats["prefix_hit_block
 | C6 | Warm request logits bit-identical to the cold run (CPU fp32), and a reused block is never written | `test_c6_warm_equals_cold` |
 | C7 | Engine: cache on/off give the same tokens; hit counter; pool and refs consistent after each request; clear | `test_c7_engine_prefix` |
 | C8 | Random workload: no block referenced and free at once; free + cached + live = pool | `test_c8_random_accounting` |
+| C9 | Engine with a pool too small for every prompt: evictions happen, outputs stay the oracle's, warm hits unchanged, per-request evictions sum to the total, no leak | `test_c9_engine_under_eviction` |
 
 ## Not in 2.5
 
