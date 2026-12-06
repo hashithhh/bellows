@@ -67,10 +67,11 @@ Coverage, checked by script on the trace:
 - **G1:** at least one forward with ≥ 2 requests; at least one forward that prefills one request
   while decoding another; at least 30 requests that joined while another was running (the send
   rule makes all 77 likely; 30 is the floor that counts); **zero preemptions**.
-- **G2:** at least one forward with 16 requests; at least one preemption. **Every** preempted
-  request (each has streamed ≥ 1 token, since it was running) released its blocks, had a resume
-  forward that fed exactly its prompt + the tokens it had streamed at that preemption, and then
-  finished; a victim without such a resume record fails this requirement.
+- **G2:** at least one forward with 16 requests; at least one preemption. **Every preemption
+  event** (a request can be preempted more than once) shows the victim's blocks released (count
+  recorded) and is followed, before that victim's next preemption or its `Done`, by its own resume
+  forward that fed exactly its prompt + the tokens it had streamed at that preemption; every victim
+  then finished. A preemption without its own such resume fails this requirement.
 - **Both:** every request ended with `Done`.
 
 ## 5. Verdict (D3)
