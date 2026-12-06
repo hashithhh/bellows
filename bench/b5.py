@@ -56,20 +56,31 @@ async def one_request(base_url, client, k, harness, http=None):
            "problem": None, "t_send_ns": None, "t_eof_ns": None}
     wire = {"status": None, "content_type": None, "body": b"", "problem": None}
     loop = asyncio.get_running_loop()
+    request = http.build_request("POST", "/generate", json=payload)
+    response = None
     rec["t_send_ns"] = time.perf_counter_ns()
     try:
         async with asyncio.timeout_at(loop.time() + DEADLINE_S):
-            async with http.stream("POST", "/generate", json=payload) as response:
-                wire["status"] = response.status_code
-                wire["content_type"] = response.headers.get("content-type")
-                async for chunk in response.aiter_raw():
-                    wire["body"] += chunk
-                    if len(wire["body"]) > harness.MAX_BODY_BYTES:
-                        wire["problem"] = "the response passed the harness's limit"
-                        break
-                rec["t_eof_ns"] = time.perf_counter_ns()
+            response = await http.send(request, stream=True)
+            wire["status"] = response.status_code
+            wire["content_type"] = response.headers.get("content-type")
+            # The transport's own byte stream, not aiter_raw(): aiter_raw() closes the response
+            # before its loop ends, which would put cleanup inside the 180 s and before EOF.
+            async for chunk in response.stream:
+                wire["body"] += chunk
+                if len(wire["body"]) > harness.MAX_BODY_BYTES:
+                    wire["problem"] = "the response passed the harness's limit"
+                    break
+            rec["t_eof_ns"] = time.perf_counter_ns()
     except Exception as error:  # noqa: BLE001
         wire["problem"] = f"{type(error).__name__}: {error}"
+    finally:
+        if response is not None:
+            try:
+                async with asyncio.timeout(10):  # cleanup, outside the measured interval
+                    await response.aclose()
+            except Exception:  # noqa: BLE001, S110
+                pass
     if rec["t_eof_ns"] is None:
         rec["t_eof_ns"] = time.perf_counter_ns()
     try:
