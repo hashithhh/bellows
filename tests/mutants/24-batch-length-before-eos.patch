@@ -1,8 +1,8 @@
 diff --git a/src/bellows/batch_engine.py b/src/bellows/batch_engine.py
-index d702597..8bf5e56 100644
+index 0b8e35d..cb0dba3 100644
 --- a/src/bellows/batch_engine.py
 +++ b/src/bellows/batch_engine.py
-@@ -221,10 +221,10 @@ class BatchEngine:
+@@ -222,10 +222,10 @@ class BatchEngine:
              if s.payload["t_first"] is None:
                  s.payload["t_first"] = now
              s.payload["request"].events.put(Token(token))
