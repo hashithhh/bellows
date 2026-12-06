@@ -75,6 +75,15 @@ def mutant_problems(text, measured_commit, same_code=None):
             or not SCORE.fullmatch(text.strip().splitlines()[-1] if text.strip() else ""):
         problems.append("the mutants log is not exactly one complete run ending in its score")
     text = last_run(text)
+    # The score must agree with the run's own lines and with the committed mutant set, so a
+    # truncated score line ("26/2") cannot pass.
+    score = mutation_score(text)
+    runs = len(re.findall(r"^Mutant ", text, re.M))
+    kills = len(re.findall(r"^KILLED ", text, re.M))
+    committed = len(list((ROOT / "tests" / "mutants").glob("[0-9]*-*.patch")))
+    if score is None or score != (kills, runs) or runs != committed:
+        problems.append(f"the mutation score {score} does not match the log ({kills} killed of "
+                        f"{runs} run) and the {committed} committed mutants")
     baseline = BASELINE.findall(text)
     if not baseline:
         problems.append("the mutants log names no baseline commit")
@@ -170,7 +179,12 @@ def main(argv=None):
         text = f"(unreadable: {error})"  # still INVALID: no score, no baseline, no kills
     inputs = {name: file_sha256(args.run_dir / name) for name in ("b1.json", "summary.json")
               if (args.run_dir / name).exists()}
-    (args.run_dir / "mutants.log").write_text(text, encoding="utf-8")
+    copy = args.run_dir / "mutants.log"
+    try:
+        if args.mutants_log.resolve() != copy.resolve():
+            copy.write_text(text, encoding="utf-8")
+    except OSError as error:
+        text += f"\n(could not keep a copy of the log: {error})"  # makes the evidence fail
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)

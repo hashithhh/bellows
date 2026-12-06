@@ -171,9 +171,16 @@ def test_final_verdict_needs_validity_rules_and_mutation_score():
 def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     from scripts import b1_batch_verdict as final
 
-    killed = "".join(f"KILLED tests/mutants/{m}.patch: test_b4_eos_and_length, "
-                     "test_b1_strict_cpu[batch-all]\n" for m in final.EOS_MUTANTS)
-    log = f"Baseline {'a' * 40}\n{killed}Mutation score: 26/26\n"
+    names = sorted(p.stem for p in (final.ROOT / "tests" / "mutants").glob("[0-9]*-*.patch"))
+    n = len(names)
+    killed = "".join(f"Mutant tests/mutants/{m}.patch\nKILLED tests/mutants/{m}.patch: "
+                     + ("test_b4_eos_and_length, test_b1_strict_cpu[batch-all]"
+                        if m in final.EOS_MUTANTS else "t") + "\n" for m in names)
+    log = f"Baseline {'a' * 40}\n{killed}Mutation score: {n}/{n}\n"
+    # A truncated score line, or one that disagrees with the run's own lines.
+    assert final.mutant_problems(log[:-2], "b" * 40, lambda a, b: True)
+    assert final.mutant_problems(log.replace(f"{n}/{n}", f"{n}/{n + 1}"), "b" * 40,
+                                 lambda a, b: True)
     same = lambda a, b: True  # noqa: E731
     assert final.mutant_problems(log, "b" * 40, same) == []
     assert final.mutant_problems(log, "b" * 40, lambda a, b: False)
@@ -187,7 +194,8 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     survived = "".join(f"SURVIVED tests/mutants/{m}.patch\n" for m in final.EOS_MUTANTS)
     two = f"{log}Baseline {'b' * 40}\n{survived}Mutation score: 23/26\n"
     problems = final.mutant_problems(two, "b" * 40, same)
-    assert len(problems) == 4 and "exactly one complete run" in problems[0]
+    assert "exactly one complete run" in problems[0]
+    assert sum("not killed through /generate" in p for p in problems) == 3
     assert final.mutation_score(two) == (23, 26)
     assert final.mutation_score(f"{log}Baseline {'b' * 40}\n") is None
     # A retry that died before printing anything, appended to a good run.
