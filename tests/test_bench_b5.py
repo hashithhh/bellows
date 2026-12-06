@@ -122,6 +122,21 @@ def test_campaign_needs_every_cohort_to_preempt():
     assert b5.judge_campaign(early, passing)["verdict"] == "INVALID"
 
 
+def test_policy_failure_is_not_hidden_as_invalid():
+    """An eligible head passed over in the last cohort is a FAIL, and a FAIL observed before a
+    later cohort went untested still stands; a prompt-id mismatch is invalid before scoring."""
+    n = b5.WARMUP + b5.N
+    cohorts = [cohort_record(c, True) for c in range(n)]
+    cohorts[-1]["analysis"]["failures"] = ["decision 9 passed over an eligible head"]
+    assert b5.judge_campaign({"cohorts": cohorts}, passing)["verdict"] == "FAIL"
+    untested = [cohort_record(0, True), cohort_record(1, True), cohort_record(2, False)]
+    untested[1]["analysis"]["failures"] = ["decision 3 passed over an eligible head"]
+    record = {"cohorts": untested, "stopped": "cohort 2 exercised no preemption (§3)"}
+    assert b5.judge_campaign(record, passing)["verdict"] == "FAIL"
+    untested[1]["analysis"]["prompt_ids_ok"] = False
+    assert b5.judge_campaign(record, passing)["verdict"] == "INVALID"
+
+
 def test_client_holds_the_stream_to_the_server_contract():
     """A 200 with the wrong content type and a malformed final event is not a valid request, and
     a request without a final event is a broken chain, not a prompt-id mismatch."""
@@ -166,20 +181,34 @@ def test_failed_warmup_is_not_bounded():
     assert b5.judge_campaign({"cohorts": cohorts}, passing)["verdict"] == "FAIL"
 
 
-def test_finalize_needs_a_valid_measurement(tmp_path):
+def b5_summary(**changes):
+    from scripts.b1_batch_verdict import REGISTERED
+
+    return {**REGISTERED, "preregistration_file": "bench/prereg/B5.md", "dtype": "bf16",
+            "valid": True, "invalid_reasons": [], "git_sha": "c", "git_dirty": False, **changes}
+
+
+def test_finalize_needs_a_valid_registered_measurement(tmp_path):
     from scripts import b1_run_support as support
 
-    support.write_json(tmp_path / "b5.json", {"verdict": "BOUNDED ON THIS WORKLOAD",
-                                              "provisional": True, "problems": [],
-                                              "failures": []})
-    support.write_json(tmp_path / "summary.json", {"invalid_reasons": ["end: power"],
-                                                   "git_sha": "c", "git_dirty": False})
-    assert b5.finalize(tmp_path)["verdict"] == "INVALID"
-    (tmp_path / "summary.json").unlink()
-    (tmp_path / "verdict.json").unlink()
-    support.write_json(tmp_path / "summary.json", {"invalid_reasons": [], "git_sha": "c",
-                                                   "git_dirty": False})
-    assert b5.finalize(tmp_path)["verdict"] == "BOUNDED ON THIS WORKLOAD"
+    def final(summary, b5_json=True):
+        for name in ("summary.json", "verdict.json", "b5.json"):
+            (tmp_path / name).unlink(missing_ok=True)
+        if b5_json:
+            support.write_json(tmp_path / "b5.json", {"verdict": "BOUNDED ON THIS WORKLOAD",
+                                                      "provisional": True, "problems": [],
+                                                      "failures": []})
+        support.write_json(tmp_path / "summary.json", summary)
+        return b5.finalize(tmp_path)
+
+    assert final(b5_summary())["verdict"] == "BOUNDED ON THIS WORKLOAD"
+    for bad in (b5_summary(invalid_reasons=["end: power"], valid=False),
+                {k: v for k, v in b5_summary().items() if k != "valid"},
+                b5_summary(expected_power_limit_w=75.0), b5_summary(dtype="fp32")):
+        assert final(bad)["verdict"] == "INVALID", bad
+    # A failed start check never launches B5: still a verdict, with the wrapper's reason.
+    v = final(b5_summary(invalid_reasons=["start: AC offline"], valid=False), b5_json=False)
+    assert v["verdict"] == "INVALID" and "measurement: start: AC offline" in v["reasons"]
 
 
 def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
@@ -187,6 +216,7 @@ def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
     does not satisfy B5 §1."""
     import subprocess
 
+    from scripts import b1_batch_verdict as final
     from scripts import b1_gpu
     from scripts import b1_run_support as support
 
@@ -194,17 +224,22 @@ def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
                           check=True).stdout.strip()
 
-    def attempt(name, run, sending, blocks, verdict_sha=head, invalid=()):
+    def attempt(name, run, sending, blocks, verdict_sha=head, invalid=(), b1_verdict="PASS",
+                **summary):
         d = tmp_path / name
         d.mkdir()
-        support.write_json(d / "verdict.json", {"verdict": "PASS", "coverage_run": run,
-                                                "git_sha": verdict_sha})
         support.write_json(d / "b1.json", {
             "tier": "bf16", "e_backend": "mem_efficient",
+            "batch_verdict": {"verdict": b1_verdict, "provisional": True},
             "batch": {"sending": sending, "max_batch": 16, "token_budget": 2048},
             "kv_cache": {"blocks": blocks, "block_size": 16, "prefix_cache": False}})
-        support.write_json(d / "summary.json", {"git_sha": head, "git_dirty": False,
-                                                "invalid_reasons": list(invalid)})
+        support.write_json(d / "summary.json", {
+            **final.REGISTERED, "dtype": "bf16", "git_sha": head, "git_dirty": False,
+            "valid": not invalid, "invalid_reasons": list(invalid), **summary})
+        inputs = {f: final.file_sha256(d / f) for f in ("b1.json", "summary.json")}
+        support.write_json(d / "verdict.json", {"verdict": "PASS", "provisional": "PASS",
+                                                "coverage_run": run, "git_sha": verdict_sha,
+                                                "inputs_sha256": inputs})
         return d
 
     root = b5.Path(b5.__file__).resolve().parents[1]
@@ -216,3 +251,10 @@ def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
     assert b5.precondition_problems(root, "m", g1, invalid)
     tiny = attempt("tiny", "G2", "all", 1)
     assert b5.precondition_problems(root, "m", g1, tiny)
+    hot = attempt("hot", "G2", "all", 64, expected_power_limit_w=75.0)
+    assert b5.precondition_problems(root, "m", g1, hot)
+    # A PASS verdict.json copied beside another same-commit attempt whose b1.json failed.
+    borrowed = attempt("borrowed", "G2", "all", 64, b1_verdict="FAIL")
+    (borrowed / "verdict.json").write_bytes((g2 / "verdict.json").read_bytes())
+    problems = b5.precondition_problems(root, "m", g1, borrowed)
+    assert any("judged b1.json" in p for p in problems), problems

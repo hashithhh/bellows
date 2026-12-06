@@ -300,19 +300,23 @@ def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases
     entered, release = threading.Event(), threading.Event()
     real_step = eng._step
     calls = {"n": 0}
+    extra = {"left": 200}
 
     def gated():
         calls["n"] += 1
         if calls["n"] == 1:
             entered.set()
             release.wait(TIMEOUT)
+        elif calls["n"] == 2:
+            # Read at entry to the second step: later turns keep consuming refills while the
+            # test thread reads tokens, so a live read would race the correct worker.
+            extra["at_second_step"] = extra["left"]
         real_step()
 
     monkeypatch.setattr(eng, "_step", gated)
     try:
         first = eng.submit(prompt, STEPS, ignore_eos=True)
         assert entered.wait(TIMEOUT)          # the worker took `first` and is about to step
-        extra = {"left": 200}
         inbox = eng._inbox
         real_get = inbox.get_nowait
 
@@ -330,7 +334,7 @@ def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases
         release.set()
         for _ in range(2):                           # its first step, then the step after a drain
             assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)
-        assert extra["left"] > 150, "the worker drained the busy inbox before stepping"
+        assert extra["at_second_step"] > 150, "the worker drained the busy inbox before stepping"
     finally:
         release.set()
         eng.stop()

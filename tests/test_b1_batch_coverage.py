@@ -144,11 +144,16 @@ def test_final_verdict_needs_validity_rules_and_mutation_score():
     from scripts import b1_batch_verdict as final
 
     b1 = {"batch_verdict": {"verdict": "PASS", "reasons": [], "provisional": True},
-          "coverage": {"run": "G2"}, "batch": {"rules_sha": "a", "rules_sha_at_end": "a"}}
-    ok = {"invalid_reasons": [], "git_sha": "c" * 40, "git_dirty": False}
+          "coverage": {"run": "G2"}, "batch": {"rules_sha": "a", "rules_sha_at_end": "a"},
+          "tier": "strict"}
+    ok = {**final.REGISTERED, "valid": True, "invalid_reasons": [], "git_sha": "c" * 40,
+          "git_dirty": False, "dtype": "fp32"}
     assert final.combine(b1, ok, (26, 26))["verdict"] == "PASS"
-    for bad in ({"invalid_reasons": ["power"], "git_sha": "c", "git_dirty": False}, {},
-                dict(ok, git_dirty=True), dict(ok, git_sha=None)):
+    # Invalid, incomplete or off-protocol records (no validity flag, 75 W, the wrong dtype).
+    for bad in (dict(ok, invalid_reasons=["power"]), {}, dict(ok, git_dirty=True),
+                dict(ok, git_sha=None), {k: v for k, v in ok.items() if k != "valid"},
+                dict(ok, expected_power_limit_w=75.0), dict(ok, dtype="bf16"),
+                dict(ok, preregistration_file="docs/prereg/B1.md")):
         assert final.combine(b1, bad, (26, 26))["verdict"] == "INVALID", bad
     assert final.combine(b1, ok, None)["verdict"] == "INVALID"
     for batch in ({"rules_sha": "a", "rules_sha_at_end": "b"}, {}):
@@ -164,7 +169,8 @@ def test_final_verdict_needs_validity_rules_and_mutation_score():
 def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     from scripts import b1_batch_verdict as final
 
-    killed = "".join(f"KILLED tests/mutants/{m}.patch: t\n" for m in final.EOS_MUTANTS)
+    killed = "".join(f"KILLED tests/mutants/{m}.patch: test_b4_eos_and_length, "
+                     "test_b1_strict_cpu[batch-all]\n" for m in final.EOS_MUTANTS)
     log = f"Baseline {'a' * 40}\n{killed}Mutation score: 26/26\n"
     same = lambda a, b: True  # noqa: E731
     assert final.mutant_problems(log, "b" * 40, same) == []
@@ -172,6 +178,9 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     assert final.mutant_problems(log.replace("Baseline", "Base"), "b" * 40, same)
     assert final.mutant_problems(log.replace("KILLED tests/mutants/24", "SURVIVED x"), "b" * 40,
                                  same)
+    # An engine-only kill is not the /generate path B1-batch §6 (b) asks for.
+    engine_only = log.replace(", test_b1_strict_cpu[batch-all]", "")
+    assert len(final.mutant_problems(engine_only, "b" * 40, same)) == 3
     # A real commit pair: HEAD's code equals HEAD's.
     import subprocess
 

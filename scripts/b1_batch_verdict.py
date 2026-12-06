@@ -27,6 +27,15 @@ BASELINE = re.compile(r"^Baseline ([0-9a-f]{40})$", re.M)
 # B1-batch §6 (b): the batch-path EOS and length mutants, killed through the batch engine.
 EOS_MUTANTS = ("23-batch-eos-not-stopping", "24-batch-length-before-eos",
                "25-batch-eos-ignores-flag")
+# Tests that reach the batch engine through /generate (§6 (b) asks for the server path): an
+# engine-only kill such as test_b4_eos_and_length does not count.
+SERVER_PATH_TESTS = ("test_batch_eos_on_the_last_allowed_token_through_the_server[",
+                     "test_b1_strict_cpu[batch-")
+# The measurement wrapper's record must describe the registered run (B1-batch §3).
+REGISTERED = {"preregistration_file": "docs/prereg/B1-batch.md", "model_id": "Qwen/Qwen3-0.6B",
+              "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+              "expected_power_limit_w": 60.0}
+TIER_DTYPE = {"strict": "fp32", "bf16": "bf16"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -57,21 +66,38 @@ def mutant_problems(text, measured_commit, same_code=None):
         problems.append(f"the mutants ran on {baseline[-1][:12]}, whose src/ and tests/ differ "
                         "from the measured commit's")
     for name in EOS_MUTANTS:
-        if not re.search(rf"^KILLED tests/mutants/{re.escape(name)}\.patch:", text, re.M):
-            problems.append(f"batch EOS mutant {name} not killed in the log")
+        lines = re.findall(rf"^KILLED tests/mutants/{re.escape(name)}\.patch: (.*)$", text, re.M)
+        killers = [t.strip() for t in lines[-1].split(",")] if lines else []
+        if not any(t.startswith(SERVER_PATH_TESTS) for t in killers):
+            problems.append(f"batch EOS mutant {name} not killed through /generate in the log")
     return problems
 
 
-def combine(b1, summary, score, *, log_sha=None, mutants=()):
+def measurement_problems(summary, tier):
+    """Why the wrapper's summary.json is not a complete, valid record of the registered run."""
+    problems = []
+    if summary.get("valid") is not True or summary.get("invalid_reasons") != [] \
+            or not summary.get("git_sha"):
+        problems.append("no valid measurement record (summary.json invalid or incomplete)")
+    problems += [f"measurement: {r}" for r in summary.get("invalid_reasons") or []]
+    if summary.get("git_dirty") is not False:
+        problems.append("the measured tree was dirty or not recorded")
+    want = {**REGISTERED, "dtype": TIER_DTYPE.get(tier)}
+    for key, need in want.items():
+        got = summary.get(key)
+        same = (str(got).endswith(need) if key == "preregistration_file"
+                else got == need if not isinstance(need, float)
+                else isinstance(got, (int, float)) and float(got) == need)
+        if not same:
+            problems.append(f"measurement {key} is {got!r}, registered {need!r}")
+    return problems
+
+
+def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
     """§5's table over the whole record. `mutants`: mutant_problems() of the log. Returns
     {"verdict", "reasons", ...}."""
     provisional = b1.get("batch_verdict") or {}
-    invalid = []
-    if summary.get("invalid_reasons") != [] or not summary.get("git_sha"):
-        invalid.append("no valid measurement record (summary.json invalid or incomplete)")
-    invalid += [f"measurement: {r}" for r in summary.get("invalid_reasons") or []]
-    if summary.get("git_dirty") is not False:
-        invalid.append("the measured tree was dirty or not recorded")
+    invalid = measurement_problems(summary, b1.get("tier"))
     if not provisional or not provisional.get("provisional"):
         invalid.append("b1.json has no provisional batch verdict (not a batch run)")
     batch = b1.get("batch") or {}
@@ -89,7 +115,13 @@ def combine(b1, summary, score, *, log_sha=None, mutants=()):
             "rules_sha": batch.get("rules_sha"), "git_sha": summary.get("git_sha"),
             "git_dirty": summary.get("git_dirty"),
             "mutation_score": None if score is None else f"{score[0]}/{score[1]}",
-            "mutants_log_sha256": log_sha}
+            "mutants_log_sha256": log_sha,
+            # B5 §1 binds this verdict to the exact files it judged.
+            "inputs_sha256": inputs or {}}
+
+
+def file_sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def main(argv=None):
@@ -100,10 +132,11 @@ def main(argv=None):
     b1 = support.read_json(args.run_dir / "b1.json")
     summary = support.read_json(args.run_dir / "summary.json")
     text = args.mutants_log.read_text(encoding="utf-8")
+    inputs = {name: file_sha256(args.run_dir / name) for name in ("b1.json", "summary.json")}
     shutil.copyfile(args.mutants_log, args.run_dir / "mutants.log")
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
-                     mutants=mutant_problems(text, summary.get("git_sha")))
+                     mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0

@@ -209,13 +209,17 @@ def party_entry(arguments):
         gc.collect()
         gc.freeze()
         for c in range(WARMUP + N):
-            if engine.scheduler.has_work() or pool.allocator.num_free != BLOCKS:
-                raise RuntimeError(f"cohort {c} would not start empty (§3)")
+            # Work left over means a request was lost in the engine: a policy failure (§5), not
+            # a reason to abandon the attempt, so it is recorded and the campaign goes on.
+            leftover = engine.scheduler.has_work() or pool.allocator.num_free != BLOCKS
             start = len(engine.trace)
             requests = asyncio.run(cohort(url, harness))
             time.sleep(0.2)  # the last finish record lands before Done reaches the client
             trace = engine.trace[start:]
             result = analyze(trace, requests)
+            if leftover:
+                result["failures"].append(f"cohort {c} did not start empty: work was left in the "
+                                          "engine (§3, §5)")
             cohorts.append({"cohort": c, "warmup": c < WARMUP, "requests": requests,
                             "trace": trace, "analysis": result})
             with open(config["samples"], "a", encoding="utf-8") as out:
@@ -228,9 +232,11 @@ def party_entry(arguments):
             if not result["preemption_exercised"]:
                 stopped = f"cohort {c} exercised no preemption (§3)"
                 break  # §3: the policy went untested; stop the campaign
-            if result["failures"] or not result["prompt_ids_ok"]:
-                stopped = f"cohort {c} had a failed request or a partial cohort"
-                break  # a failed request stops the campaign, warm-up included
+            if not result["prompt_ids_ok"]:
+                stopped = f"cohort {c} returned prompt ids that differ from the pinned ids (§4)"
+                break  # §4: the attempt is invalid before scoring
+            # A failed request does not stop the campaign: §3 stops only an untested policy, and
+            # the registered sample count must stay complete for the FAIL to be recorded.
     finally:
         server.should_exit = True
         thread.join(30)
@@ -348,11 +354,19 @@ def precondition_problems(root, model_dir, g1, g2):
         except (OSError, ValueError) as error:
             problems.append(f"{name}: no readable result in {run_dir}: {error}")
             continue
+        from scripts.b1_batch_verdict import file_sha256, measurement_problems
         from scripts.b1_gpu import BATCH_POOLS
 
+        problems += [f"{name}: {p}" for p in measurement_problems(summary, "bf16")]
+        judged = verdict.get("inputs_sha256") or {}
         want = {"verdict": ("PASS", verdict.get("verdict")),
+                "provisional verdict": ("PASS", verdict.get("provisional")),
+                "b1.json batch verdict": ("PASS", (b1.get("batch_verdict") or {}).get("verdict")),
+                # The final verdict judged exactly these files, not another attempt's.
+                "judged b1.json": (file_sha256(run_dir / "b1.json"), judged.get("b1.json")),
+                "judged summary.json": (file_sha256(run_dir / "summary.json"),
+                                        judged.get("summary.json")),
                 "same attempt": (summary.get("git_sha"), verdict.get("git_sha")),
-                "measurement valid": ([], summary.get("invalid_reasons")),
                 "pool": (BATCH_POOLS[sending], (b1.get("kv_cache") or {}).get("blocks")),
                 "run": (name, verdict.get("coverage_run")),
                 "tier": ("bf16", b1.get("tier")),
@@ -416,8 +430,11 @@ def judge_campaign(record, check_streams):
     # Warm-up failures count too: a broken request is a broken request.
     failures = [f"cohort {c['cohort']}: {f}" for c in cohorts for f in c["analysis"]["failures"]]
     check = check_streams(cohorts)
-    verdict = ("INVALID" if problems else "FAIL" if failures or not check["pass"]
-               else "BOUNDED ON THIS WORKLOAD")
+    # A policy failure that was observed stands even if a later cohort went untested; only a
+    # prompt-id mismatch (§4: invalid before scoring) puts the attempt before any scoring.
+    ids_ok = all(c["analysis"]["prompt_ids_ok"] for c in cohorts)
+    verdict = ("INVALID" if not ids_ok else "FAIL" if failures or not check["pass"]
+               else "INVALID" if problems else "BOUNDED ON THIS WORKLOAD")
     # Provisional until `finalize` adds the measurement wrapper's validity record.
     return {"verdict": verdict, "provisional": True, "problems": problems, "failures": failures[:50],
             "stream_check": check,
@@ -431,14 +448,38 @@ def finalize(run_dir):
     record makes the run INVALID whatever the workload found. Writes verdict.json."""
     from scripts import b1_run_support as support
 
-    b5 = support.read_json(run_dir / "b5.json")
-    summary = support.read_json(run_dir / "summary.json")
-    invalid = []
-    if summary.get("invalid_reasons") != [] or not summary.get("git_sha"):
+    from scripts.b1_batch_verdict import REGISTERED
+
+    # The wrapper's record first: when a start check fails it never launches B5, so b5.json may
+    # be absent, and the attempt is still given its INVALID verdict with the recorded reasons.
+    try:
+        summary = support.read_json(run_dir / "summary.json")
+    except (OSError, ValueError) as error:
+        summary = {}
+        invalid = [f"no readable summary.json: {error}"]
+    else:
+        invalid = []
+    if summary.get("valid") is not True or summary.get("invalid_reasons") != [] \
+            or not summary.get("git_sha"):
         invalid.append("no valid measurement record (summary.json invalid or incomplete)")
     invalid += [f"measurement: {r}" for r in summary.get("invalid_reasons") or []]
     if summary.get("git_dirty") is not False:
         invalid.append("the measured tree was dirty or not recorded")
+    want = {"preregistration_file": "bench/prereg/B5.md", "dtype": "bf16",
+            **{k: REGISTERED[k] for k in ("model_id", "model_revision",
+                                          "expected_power_limit_w")}}
+    for key, need in want.items():
+        got = summary.get(key)
+        same = (str(got).endswith(need) if key == "preregistration_file"
+                else isinstance(got, (int, float)) and float(got) == need
+                if isinstance(need, float) else got == need)
+        if not same:
+            invalid.append(f"measurement {key} is {got!r}, registered {need!r}")
+    try:
+        b5 = support.read_json(run_dir / "b5.json")
+    except (OSError, ValueError) as error:
+        b5 = {}
+        invalid.append(f"no readable b5.json (the workload did not finish): {error}")
     if not b5.get("provisional"):
         invalid.append("b5.json has no provisional verdict")
     result = {"verdict": "INVALID" if invalid else b5["verdict"],
