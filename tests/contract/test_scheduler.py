@@ -29,9 +29,6 @@ def seq(arrival, prompt_len, new):
     return sched_mod.Sequence(arrival=arrival, prompt_ids=[1] * prompt_len, max_new_tokens=new)
 
 
-PREEMPTIONS = []  # per sc7 seed; sc8 checks the random load really preempted
-
-
 def run_step(s):
     """Schedule one step and play it: every fed sequence gets one token; finished ones leave."""
     step = s.schedule()
@@ -74,6 +71,32 @@ def test_sc3_prefill_budget_counts_prefill_tokens_only():
     assert [q.arrival for q in step.prefill] == [2] and len(step.decode) == 2
 
 
+@pytest.mark.parametrize("blocks,admitted", [(3, False), (4, True)])
+def test_sc2_admission_needs_room_for_the_first_generated_token(blocks, admitted):
+    """At the boundary: a 32-token prompt fills 2 blocks exactly, and its first generated token
+    needs a 3rd, so admission needs 3 free blocks, not 2 (B5 §2: free blocks for tokens + 1)."""
+    s = sched_mod.Scheduler(pool(blocks), max_batch=16, token_budget=4096)
+    s.add(seq(0, 15, 40))           # 1 block; its first decodes stay inside it
+    run_step(s)
+    s.add(seq(1, 32, 8))
+    step = s.schedule()
+    assert step.snapshot["free_blocks"] == blocks - 1
+    assert [q.arrival for q in step.prefill] == ([1] if admitted else [])
+    assert step.admit_stop == ("empty" if admitted else "blocks")
+
+
+def test_sc3_decodes_do_not_spend_the_prefill_budget():
+    """At the boundary: the head's prompt equals the whole budget while another sequence decodes
+    in the same step; it is admitted with nothing left."""
+    s = sched_mod.Scheduler(pool(64), max_batch=16, token_budget=16)
+    s.add(seq(0, 16, 30))
+    run_step(s)
+    s.add(seq(1, 16, 30))
+    step = s.schedule()
+    assert [q.arrival for q in step.decode] == [0]
+    assert [q.arrival for q in step.prefill] == [1] and step.budget_left == 0
+
+
 def test_sc4_newest_running_is_the_victim_and_requeued_by_arrival():
     s = sched_mod.Scheduler(pool(4), max_batch=16, token_budget=4096)
     for a in range(3):
@@ -110,8 +133,7 @@ def test_sc6_check_refuses_what_could_never_fit():
         big.check(50, 51)
 
 
-@pytest.mark.parametrize("seed", range(20))
-def test_sc7_random_load_always_finishes_and_never_preempts_the_oldest(seed):
+def simulate(seed):
     """B5 §2's progress argument, exercised: random sizes, arrivals during the run, a pool much
     smaller than the demand. Every sequence finishes, the pool ends empty, the oldest running
     sequence is never a victim while a younger one runs, and the queue head is never passed over."""
@@ -157,11 +179,16 @@ def test_sc7_random_load_always_finishes_and_never_preempts_the_oldest(seed):
     else:
         pytest.fail("did not drain")
     assert len(done) == arrival and not s.has_work()
-    PREEMPTIONS.append(preempted)
     assert p.allocator.num_free == p.allocator.num_blocks
+    return preempted
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_sc7_random_load_always_finishes_and_never_preempts_the_oldest(seed):
+    simulate(seed)
 
 
 def test_sc8_random_load_exercised_preemption():
-    if len(PREEMPTIONS) < 20:
-        pytest.skip("runs after sc7")
-    assert sum(1 for n in PREEMPTIONS if n > 0) >= 10, PREEMPTIONS
+    """sc7 means little if its loads never preempt: most seeds must."""
+    counts = [simulate(seed) for seed in range(20)]
+    assert sum(1 for n in counts if n > 0) >= 10, counts

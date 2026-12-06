@@ -125,16 +125,26 @@ def serve_entry(arguments):
     torch.cuda.synchronize()
 
 
-async def _capture(base_url, body, timeout, deadline, first=None):
-    """`first`: an asyncio.Event set once a token event has arrived, or when the request ends."""
+def first_token_complete(body):
+    """True once the body holds a whole token event: its data line and the blank line closing it
+    (an SSE event is delivered only when closed)."""
+    at = body.find(b'"token_id"')
+    return at >= 0 and body.find(b"\n\n", at) >= 0
+
+
+async def _capture(base_url, body, timeout, deadline, release=None, release_on="first_token"):
+    """`release`: an asyncio.Event the concurrent sender waits on (B1-batch §3). G1
+    ("first_token"): set once the first token event is complete. G2 ("headers"): set once the
+    response headers arrived, which the server sends only after the engine took the request, so
+    requests reach the engine in send order. Also set when the request ends."""
     try:
-        return await _capture_inner(base_url, body, timeout, deadline, first)
+        return await _capture_inner(base_url, body, timeout, deadline, release, release_on)
     finally:
-        if first is not None:
-            first.set()
+        if release is not None:
+            release.set()
 
 
-async def _capture_inner(base_url, body, timeout, deadline, first):
+async def _capture_inner(base_url, body, timeout, deadline, release, release_on):
     import httpx
 
     limit = support_harness().MAX_BODY_BYTES
@@ -145,10 +155,13 @@ async def _capture_inner(base_url, body, timeout, deadline, first):
                 async with client.stream("POST", f"{base_url}/generate", json=body) as r:
                     record["status"], record["content_type"] = r.status_code, r.headers.get(
                         "content-type")
+                    if release is not None and release_on == "headers":
+                        release.set()
                     async for chunk in r.aiter_raw():
                         record["body"] += chunk
-                        if first is not None and b'"token_id"' in record["body"]:
-                            first.set()
+                        if (release is not None and release_on == "first_token"
+                                and first_token_complete(record["body"])):
+                            release.set()
                         if len(record["body"]) > limit:
                             record["problem"] = "the response body passed the harness's limit"
                             break
@@ -162,13 +175,15 @@ async def _capture_inner(base_url, body, timeout, deadline, first):
 def capture_batch(base_url, requests, sending, *, timeout=BATCH_TIMEOUT_S,
                   deadline=BATCH_TIMEOUT_S):
     """B1-batch §2–§3: every request ([(text, ignore_eos)]) to E concurrently, kept byte for byte.
-    "all": all at once, in order; "staggered": request k+1 once request k's first token event has
-    arrived. Each record also keeps client send and EOF times (perf_counter_ns)."""
+    "all": all at once, in order (request k+1 once request k's response headers arrived; the
+    streams stay concurrent); "staggered": request k+1 once request k's first token event is
+    complete. Each record also keeps client send and EOF times (perf_counter_ns)."""
+    release_on = "first_token" if sending == "staggered" else "headers"
 
-    async def one(text, ignore_eos, first):
+    async def one(text, ignore_eos, release):
         body = {"prompt": text, "max_new_tokens": NEW_TOKENS, "ignore_eos": ignore_eos}
         t_send = time.perf_counter_ns()
-        record = await _capture(base_url, body, timeout, deadline, first)
+        record = await _capture(base_url, body, timeout, deadline, release, release_on)
         record["t_send_ns"], record["t_eof_ns"] = t_send, time.perf_counter_ns()
         record["body"] = base64.b64encode(record["body"]).decode("ascii")
         return record
@@ -176,12 +191,9 @@ def capture_batch(base_url, requests, sending, *, timeout=BATCH_TIMEOUT_S,
     async def main():
         tasks = []
         for text, ignore_eos in requests:
-            first = asyncio.Event()
-            tasks.append(asyncio.create_task(one(text, ignore_eos, first)))
-            if sending == "staggered":
-                await first.wait()
-            else:
-                await asyncio.sleep(0)
+            release = asyncio.Event()
+            tasks.append(asyncio.create_task(one(text, ignore_eos, release)))
+            await release.wait()
         return [await t for t in tasks]
 
     if sending not in ("staggered", "all"):
@@ -201,22 +213,24 @@ def support_harness():
     return support.load_harness()
 
 
-def parse_capture(record, vocab_size):
-    """E's token ids from a recorded response, or None if the harness would call it malformed."""
+def parse_capture(record, vocab_size, *, final=False):
+    """E's token ids from a recorded response, or None if the harness would call it malformed.
+    With `final`, (ids, final event), or (None, None)."""
     harness = support_harness()
+    bad = (None, None) if final else None
     if record["problem"] or record["status"] != 200:
-        return None
+        return bad
     if (record["content_type"] or "").split(";")[0].strip().lower() != "text/event-stream":
-        return None
+        return bad
     lines, rest = harness.split_lines(base64.b64decode(record["body"]), final=True)
     try:
         if rest:
-            return None
-        ids, _ = harness.read_events([x.decode("utf-8") for x in lines], vocab_size,
-                                     max_tokens=NEW_TOKENS)
+            return bad
+        ids, event = harness.read_events([x.decode("utf-8") for x in lines], vocab_size,
+                                         max_tokens=NEW_TOKENS)
     except (harness.Malformed, UnicodeDecodeError):
-        return None
-    return ids
+        return bad
+    return (ids, event) if final else ids
 
 
 # --- replay -------------------------------------------------------------------------------------
@@ -455,10 +469,16 @@ def command_run(args):
                            "token_budget": BATCH_TOKEN_BUDGET, "timeout_s": BATCH_TIMEOUT_S,
                            "rules_sha": coverage.rules_sha(ROOT)}
         trace = json.loads((work / "e-trace.json").read_text())
-        prompt_ids = {text: codec.encode(text) for _, text in prompts}
-        result["coverage"] = coverage.check(trace, [prompt_ids[t] for t, _ in order],
+        sent = []
+        for key in order:
+            _, event = parse_capture(captures[key], VOCAB_SIZE, final=True)
+            sent.append({"prompt_ids": codec.encode(key[0]),
+                         "t_submit": None if event is None else event["timing"]["t_submit"]})
+        result["coverage"] = coverage.check(trace, sent,
                                             run="G1" if args.batch == "staggered" else "G2")
         result["batch_verdict"] = coverage.verdict(result["summary"], result["coverage"])
+        # B1-batch §5: the batch verdict is the run's verdict; B1.md's is kept beside it.
+        harness.apply_batch_verdict(result["summary"], result["coverage"])
     result["e_backend"] = e_backend
     result["start_settings"] = {"E": e_readbacks["start"], "R": r_readbacks["start"],
                                 "O": o_readbacks["start"]}

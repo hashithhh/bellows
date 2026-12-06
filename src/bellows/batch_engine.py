@@ -92,9 +92,14 @@ class BatchEngine:
         with self._lock:
             if not self._open:
                 raise RuntimeError("engine is not running")
-            request = BatchRequest(next(self._ids), prompt, max_new_tokens, ignore_eos,
-                                   time.perf_counter(), t_submit_ns=time.perf_counter_ns())
-            self._inbox.put(request)
+            # One clock read: the Done event's t_submit equals the trace's, so a client stream can
+            # be matched to its trace records exactly (B1-batch §2, B5 §4).
+            t_ns = time.perf_counter_ns()
+            request = BatchRequest(next(self._ids), list(prompt), max_new_tokens, ignore_eos,
+                                   t_ns / 1e9, t_submit_ns=t_ns)
+            # The worker gets its own immutable copy: the caller may do what it likes with the
+            # returned request's prompt_ids without bypassing the checks above.
+            self._inbox.put((request, tuple(prompt)))
         return request
 
     # Everything below runs on the engine thread only.
@@ -107,21 +112,40 @@ class BatchEngine:
         """Handle one inbox item; False means stop."""
         if item is _STOP:
             return False
-        seq = Sequence(arrival=next(self._arrivals), prompt_ids=item.prompt_ids,
-                       max_new_tokens=item.max_new_tokens, ignore_eos=item.ignore_eos,
-                       payload={"request": item, "t_first": None})
+        request, prompt = item
+        seq = Sequence(arrival=next(self._arrivals), prompt_ids=list(prompt),
+                       max_new_tokens=request.max_new_tokens, ignore_eos=request.ignore_eos,
+                       payload={"request": request, "t_first": None})
         self.scheduler.add(seq)
-        self._record("arrive", req=item.id, arrival=seq.arrival, t_submit_ns=item.t_submit_ns,
-                     prompt_len=len(item.prompt_ids))
+        self._record("arrive", req=request.id, arrival=seq.arrival,
+                     t_submit_ns=request.t_submit_ns, t_submit=request.t_submit,
+                     prompt_len=len(prompt), prompt=list(prompt))
         return True
 
     def _run(self) -> None:
+        crash = None
+        try:
+            self._loop()
+        except BaseException as e:  # noqa: BLE001 - a dead worker must still answer everyone
+            crash = f"engine thread died: {type(e).__name__}: {e}"
+            raise
+        finally:
+            # Close admission first, so no request is queued after the drain below.
+            with self._lock:
+                self._open = False
+            self._cancel_all("error" if crash else "cancelled", crash)
+
+    def _loop(self) -> None:
         running = True
         while running and not self._stopping.is_set():
-            # Block only when idle; otherwise just collect whatever arrived during the last step.
+            # Block only when idle; otherwise collect what arrived during the last step.
             if not self.scheduler.has_work():
                 running = self._take(self._inbox.get())
-            while running:
+            # Take at most what was queued now: producers that keep the inbox busy cannot hold
+            # the running sequences' next step back.
+            for _ in range(self._inbox.qsize()):
+                if not running:
+                    break
                 try:
                     running = self._take(self._inbox.get_nowait())
                 except queue.Empty:
@@ -129,14 +153,16 @@ class BatchEngine:
             if not running or self._stopping.is_set() or not self.scheduler.has_work():
                 continue
             self._step()
-        self._cancel_all()
 
     def _step(self) -> None:
         step = self.scheduler.schedule()
+        step_no = self.stats["steps"]
         for victim in step.preempted:
             self.stats["preemptions"] += 1
-            self._record("preempt", req=victim.payload["request"].id, arrival=victim.arrival,
-                         streamed=len(victim.generated), released=step.released[victim.arrival])
+            self._record("preempt", step=step_no, req=victim.payload["request"].id,
+                         arrival=victim.arrival, streamed=len(victim.generated),
+                         generated=list(victim.generated),
+                         released=step.released[victim.arrival])
         self._record("decision", **step.snapshot, admitted=[s.arrival for s in step.prefill],
                      stop=step.admit_stop, budget_left=step.budget_left, at_stop=step.at_stop,
                      preempted=[s.arrival for s in step.preempted])
@@ -148,14 +174,20 @@ class BatchEngine:
         feeds = [s.to_feed() for s in batch]
         kinds = (["decode"] * len(step.decode)
                  + ["resume" if s.generated else "prefill" for s in step.prefill])
-        self._record("forward", step=self.stats["steps"],
-                     rows=[[s.arrival, k, len(f)] for s, k, f in zip(batch, kinds, feeds)])
+        # Rows carry the ids fed, not only their count, so a resume is checked token for token;
+        # free blocks are counted after this step's reservations (B1-batch §4).
+        self._record("forward", step=step_no, free_blocks=self.pool.allocator.num_free,
+                     rows=[[s.arrival, k, len(f), list(f)] for s, k, f in zip(batch, kinds, feeds)])
         self.stats["steps"] += 1
         self.stats["max_batch_seen"] = max(self.stats["max_batch_seen"], len(batch))
         try:
             logits = self.model.forward_batch(
                 [(torch.tensor(f, dtype=torch.long, device=self.device), s.cache)
                  for s, f in zip(batch, feeds)])
+            if tuple(logits.shape) != (len(batch), self.vocab_size):
+                raise RuntimeError(f"forward_batch returned logits of shape "
+                                   f"{tuple(logits.shape)}, expected ({len(batch)}, "
+                                   f"{self.vocab_size})")
             # argmax returns the first maximal index: ties to the lowest id (ADR-010).
             tokens = logits.argmax(dim=-1).tolist()
         except Exception as e:
@@ -165,7 +197,7 @@ class BatchEngine:
                 self._finish(s, "error", f"{type(e).__name__}: {e}")
             return
         now = time.perf_counter()
-        self._record("tokens", step=self.stats["steps"] - 1,
+        self._record("tokens", step=step_no,
                      out=[[s.arrival, t] for s, t in zip(batch, tokens)])
         for s, token in zip(batch, tokens):
             s.generated.append(token)
@@ -186,13 +218,20 @@ class BatchEngine:
         request.events.put(Done(reason, error, request.t_submit, seq.payload["t_first"],
                                 time.perf_counter()))
 
-    def _cancel_all(self) -> None:
+    def _cancel_all(self, reason: str, error: str | None) -> None:
         for seq in list(self.scheduler.running) + list(self.scheduler.waiting):
-            self._finish(seq, "cancelled", None)
-        while True:  # stop() closed the inbox first, so this drain sees every queued request
+            try:
+                self._finish(seq, reason, error)
+            except Exception:  # noqa: BLE001 - after a crash the pool may be inconsistent
+                request = seq.payload["request"]
+                request.events.put(Done(reason, error, request.t_submit, seq.payload["t_first"],
+                                        time.perf_counter()))
+        while True:  # admission is closed, so this drain sees every queued request
             try:
                 item = self._inbox.get_nowait()
             except queue.Empty:
                 return
             if item is not _STOP:
-                item.events.put(Done("cancelled", None, item.t_submit, None, time.perf_counter()))
+                request = item[0]
+                request.events.put(Done(reason, error, request.t_submit, None,
+                                        time.perf_counter()))

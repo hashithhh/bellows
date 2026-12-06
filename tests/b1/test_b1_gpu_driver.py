@@ -167,8 +167,9 @@ def test_a_stored_judge_refuses_a_query_it_never_scored():
 
 
 class Gated:
-    """An SSE server that holds each response's first token until the test releases it, and logs
-    when each request arrived, to check the staggered send rule (B1-batch §3, G1)."""
+    """An SSE server that sends each response's first token line but holds the blank line that
+    completes the event until the test releases it, and logs when each request arrived, to check
+    the send rules (B1-batch §3): G1 waits for a complete first token event, G2 keeps order."""
 
     def __init__(self, n):
         self.arrived, self.release = [], [threading.Event() for _ in range(n)]
@@ -185,9 +186,12 @@ class Gated:
                 handler.send_header("Content-Type", "text/event-stream")
                 handler.end_headers()
                 handler.wfile.write(b": ok\n\n")
+                rest = body(E_TOKENS, [k])[len(b": ok\n\n"):]
+                cut = rest.index(b"\n\n") + 1
+                handler.wfile.write(rest[:cut])      # the data line, not the closing blank line
                 handler.wfile.flush()
                 outer.release[k].wait(10)
-                handler.wfile.write(body(E_TOKENS, [k]))
+                handler.wfile.write(rest[cut:])
 
             def log_message(handler, *args):
                 pass
@@ -197,15 +201,25 @@ class Gated:
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
 
 
+def gpu_capture(url, n, sending):
+    return gpu.capture_batch(url, [(str(k), True) for k in range(n)], sending, timeout=10,
+                             deadline=20)
+
+
+def harness_capture(url, n, sending):
+    return harness.capture_concurrent(url, [(str(k), len(E_TOKENS), True) for k in range(n)],
+                                      sending, vocab_size=V, timeout=10, deadline=20)
+
+
 @pytest.mark.parametrize("sending", ["staggered", "all"])
-def test_capture_batch_send_rules(sending):
+@pytest.mark.parametrize("capture", [gpu_capture, harness_capture])
+def test_capture_batch_send_rules(sending, capture):
     n = 4
     gated = Gated(n)
     out = {}
 
     def run():
-        out["records"] = gpu.capture_batch(gated.url, [(str(k), True) for k in range(n)],
-                                           sending, timeout=10, deadline=20)
+        out["records"] = capture(gated.url, n, sending)
 
     t = threading.Thread(target=run)
     t.start()
@@ -217,13 +231,17 @@ def test_capture_batch_send_rules(sending):
             time.sleep(0.3)
             assert gated.arrived == list(range(min(k + 2, n)))
     else:
-        assert sorted(gated.arrived) == list(range(n))
+        assert gated.arrived == list(range(n)), "requests reached the server out of send order"
         for e in gated.release:
             e.set()
     t.join(20)
     records = out["records"]
-    assert [r["status"] for r in records] == [200] * n and all(not r["problem"] for r in records)
-    assert all(r["t_send_ns"] <= r["t_eof_ns"] for r in records)
-    assert [gpu.parse_capture(r, V) for r in records] == [E_TOKENS] * n
+    if capture is harness_capture:
+        assert [r[0] for r in records] == [E_TOKENS] * n
+    else:
+        assert [r["status"] for r in records] == [200] * n
+        assert all(not r["problem"] for r in records)
+        assert all(r["t_send_ns"] <= r["t_eof_ns"] for r in records)
+        assert [gpu.parse_capture(r, V) for r in records] == [E_TOKENS] * n
     gated.server.shutdown()
     gated.server.server_close()

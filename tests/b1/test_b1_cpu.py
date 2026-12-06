@@ -28,6 +28,8 @@ import harness  # noqa: E402
 from fakes import IdCodec  # noqa: E402
 from support import TINY_CONFIG, serving  # noqa: E402
 
+from scripts import b1_batch_coverage as cov  # noqa: E402
+
 CODEC = IdCodec()  # ids written as text, so any id sequence goes through the server unchanged
 
 
@@ -79,6 +81,16 @@ def engine_kwargs(cache, model):
     return {"kv_pool": pool, "prefix_cache": cache == "paged+prefix"}
 
 
+def batch_coverage(cache, engine):
+    """B1-batch §4 on this run's trace. 14 requests cannot reach the registered floors (30 joins,
+    a 16-row forward), so this CPU check of the machinery, not a gate run, lowers them."""
+    if not cache.startswith("batch"):
+        return None
+    run, floors = (("G1", {"min_joins": 10}) if cache == "batch-staggered"
+                   else ("G2", {"full_batch": 2}))
+    return lambda sent: cov.check(engine.trace, sent, run, **floors)
+
+
 def engine_flavour(cache):
     """`serving` builds `module.Engine(...)`: hand it the batch engine under that name."""
     if cache.startswith("batch"):
@@ -125,13 +137,16 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
             timeout=5,  # per read; with the deadline, 7 prompts x 2 streams stay under the
             deadline=10,  # mutant runner's 300 s even if every stream hangs or runs on
             sending=cache[len("batch-"):] if cache.startswith("batch") else "sequential",
+            coverage=batch_coverage(cache, engine),
         )
         readback = harness.precision_settings(environment)
     result["summary"] = harness.summarize(
         result["prompts"], settings={party: readback for party in harness.PARTIES}
     )
+    if cache.startswith("batch"):
+        harness.apply_batch_verdict(result["summary"], result["coverage"])
     s = result["summary"]
-    assert s["verdict"] == "pass", s["failures"] + s["invalid"]
+    assert s["verdict"] == "pass", s["failures"] + s["invalid"] + s.get("batch_reasons", [])
     for c in harness.COMPARISONS:
         assert s["comparisons"][c]["steps"] == len(prompts) * n
     eos_rec = next(rec for rec in result["prompts"] if rec["prompt"] == eos_prompt)["eos"]

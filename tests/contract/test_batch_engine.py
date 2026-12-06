@@ -69,7 +69,7 @@ def test_b1_concurrent_requests_match_oracle_and_share_forwards(lively, lively_c
             assert done.reason == "length" and tokens == out
         rows = [f["rows"] for f in forwards(eng)]
         assert max(len(r) for r in rows) == 4
-        assert any({k for _, k, _ in r} >= {"prefill", "decode"} for r in rows)
+        assert any({row[1] for row in r} >= {"prefill", "decode"} for r in rows)
         assert eng.stats["preemptions"] == 0
         assert eng.pool.allocator.num_free == 64
     finally:
@@ -88,7 +88,7 @@ def test_b2_joins_mid_flight(lively, lively_cases):
         t0, _ = drain(first)
         assert [out0[0]] + t0 == out0 and t1 == out1
         joined = [f for f in forwards(eng)
-                  if len(f["rows"]) == 2 and {k for _, k, _ in f["rows"]} == {"prefill", "decode"}]
+                  if len(f["rows"]) == 2 and {r[1] for r in f["rows"]} == {"prefill", "decode"}]
         assert joined, "the second request never shared a forward with the first"
     finally:
         eng.stop()
@@ -104,23 +104,30 @@ def test_b3_preemption_recomputes_and_stays_correct(lively, lively_cases):
             tokens, done = drain(req)
             assert done.reason == "length" and tokens == out
         assert eng.stats["preemptions"] > 0
-        prompt_len = {}
+        prompt = {}
+        emitted = {}
         for e in eng.trace:
             if e["ev"] == "arrive":
-                prompt_len[e["arrival"]] = e["prompt_len"]
+                prompt[e["arrival"]] = e["prompt"]
         pending = {}
         for e in eng.trace:
             if e["ev"] == "preempt":
                 # B1-batch §4: each preemption has its own resume before the next one or Done.
                 assert e["arrival"] not in pending, "preempted again before resuming"
                 assert e["streamed"] >= 1 and e["released"] >= 1
-                pending[e["arrival"]] = e["streamed"]
+                assert e["generated"] == emitted[e["arrival"]]
+                pending[e["arrival"]] = e["generated"]
             elif e["ev"] == "finish":
                 assert e["arrival"] not in pending, "finished without resuming"
+            elif e["ev"] == "tokens":
+                for arrival, token in e["out"]:
+                    emitted.setdefault(arrival, []).append(token)
             elif e["ev"] == "forward":
-                for arrival, kind, fed in e["rows"]:
+                for arrival, kind, fed, ids in e["rows"]:
+                    assert fed == len(ids)
                     if kind == "resume":
-                        assert fed == prompt_len[arrival] + pending.pop(arrival)
+                        # Token for token, not only the count: prompt + what it had streamed.
+                        assert ids == prompt[arrival] + pending.pop(arrival)
         assert not pending, f"victims never resumed: {pending}"
         assert eng.pool.allocator.num_free == 8
     finally:
@@ -135,8 +142,12 @@ def test_b4_eos_and_length(lively, lively_cases):
     try:
         tokens, done = drain(eng.submit(prompt, STEPS))
         assert tokens == out[:k + 1] and done.reason == "eos"
-        tokens, done = drain(eng.submit(prompt, 3))
-        assert tokens == out[:3] or (eos in out[:3] and done.reason == "eos")
+        # EOS on the last allowed token: EOS wins over length, as in the sequential engine.
+        tokens, done = drain(eng.submit(prompt, k + 1))
+        assert tokens == out[:k + 1] and done.reason == "eos"
+        # One short of EOS: length.
+        tokens, done = drain(eng.submit(prompt, k))
+        assert tokens == out[:k] and done.reason == "length"
         tokens, done = drain(eng.submit(prompt, STEPS, ignore_eos=True))
         assert tokens == out and done.reason == "length"
     finally:
@@ -207,5 +218,89 @@ def test_b8_timing_order(lively, lively_cases):
     try:
         _, done = drain(eng.submit(lively_cases[0][0], 4, ignore_eos=True))
         assert done.t_submit <= done.t_first_token <= done.t_done
+    finally:
+        eng.stop()
+
+
+def test_b9_caller_cannot_change_a_queued_prompt(lively, lively_cases):
+    """submit hands the worker its own copy: editing the returned request changes nothing."""
+    (prompt, out) = lively_cases[0]
+    eng = make(lively, 64)
+    try:
+        req = eng.submit(prompt, STEPS, ignore_eos=True)
+        req.prompt_ids.extend([1] * 500)
+        req.prompt_ids[0] = 2
+        tokens, done = drain(req)
+        assert done.reason == "length" and tokens == out
+    finally:
+        eng.stop()
+
+
+def test_b10_wrong_logits_shape_fails_the_step(lively, lively_cases, monkeypatch):
+    real = lively.forward_batch
+    calls = {"n": 0}
+
+    def short(batch):
+        calls["n"] += 1
+        logits = real(batch)
+        return logits[1:] if calls["n"] == 1 else logits
+
+    monkeypatch.setattr(lively, "forward_batch", short)
+    eng = make(lively, 64)
+    try:
+        _, done = drain(eng.submit(lively_cases[0][0], 4, ignore_eos=True))
+        assert done.reason == "error" and "shape" in done.error
+        assert eng.pool.allocator.num_free == 64 and eng.is_alive()
+        prompt, out = lively_cases[1]
+        tokens, done = drain(eng.submit(prompt, STEPS, ignore_eos=True))
+        assert done.reason == "length" and tokens == out
+    finally:
+        eng.stop()
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+def test_b11_dead_worker_answers_everyone_and_closes(lively, lively_cases, monkeypatch):
+    eng = make(lively, 64)
+    try:
+        monkeypatch.setattr(eng.scheduler, "schedule",
+                            lambda: (_ for _ in ()).throw(RuntimeError("scheduler bug")))
+        reqs = [eng.submit(p, 4, ignore_eos=True) for p, _ in lively_cases[:3]]
+        for r in reqs:
+            _, done = drain(r)
+            assert done.reason == "error" and "scheduler bug" in done.error
+        eng._thread.join(TIMEOUT)
+        assert not eng.is_alive()
+        with pytest.raises(RuntimeError):
+            eng.submit(lively_cases[0][0], 1)
+    finally:
+        eng.stop()
+
+
+def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases):
+    """A producer that refills the inbox as fast as the worker drains it: the worker still runs a
+    step after taking what was queued when its turn began."""
+    eng = make(lively, 64, max_batch=1)
+    prompt = lively_cases[0][0]
+    extra = {"left": 200}
+    inbox = eng._inbox
+    real_get = inbox.get_nowait
+
+    def refilling():
+        item = real_get()
+        if item is not batch_mod._STOP and extra["left"] > 0:
+            extra["left"] -= 1
+            request = batch_mod.BatchRequest(10_000 + extra["left"], list(prompt), 1, True,
+                                             time.perf_counter())
+            inbox.put((request, tuple(prompt)))
+        return item
+
+    inbox.get_nowait = refilling
+    try:
+        first = eng.submit(prompt, 2, ignore_eos=True)
+        drain(first)
+        arrivals = [e for e in eng.trace if e["ev"] == "arrive"]
+        first_forward = next(i for i, e in enumerate(eng.trace) if e["ev"] == "forward")
+        before = sum(1 for e in eng.trace[:first_forward] if e["ev"] == "arrive")
+        assert before < 10 and len(arrivals) >= before
     finally:
         eng.stop()

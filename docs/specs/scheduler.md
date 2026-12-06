@@ -32,17 +32,25 @@ class Qwen3:
 | # | Invariant | Test |
 |---|---|---|
 | SC1 | Admission in arrival order, up to `max_batch` | `tests/contract/test_scheduler.py::test_sc1…` |
-| SC2 | Strict FCFS: a head that does not fit blocks smaller followers | `test_sc2…` |
-| SC3 | Budget counts prefill tokens only | `test_sc3…` |
+| SC2 | Strict FCFS: a head that does not fit blocks smaller followers; admission needs free blocks for tokens + 1 (boundary: 2 vs 3 blocks for a 32-token prompt) | `test_sc2…` |
+| SC3 | Budget counts prefill tokens only (boundary: a head equal to the whole budget is admitted beside a decode) | `test_sc3…` |
 | SC4 | Victim is the newest running; it requeues at its arrival position and resumes with prompt + streamed | `test_sc4…`, `test_sc5…` |
 | SC6 | `check` refuses what the pool or budget can never hold | `test_sc6…` |
 | SC7 | Random loads: all finish, pool ends empty, oldest never preempted while a younger runs, admitted = first k waiting, head at stop never eligible | `test_sc7…` (20 seeds), `test_sc8…` (they preempted) |
 | MB1 | `forward_batch` = each sequence's own `forward` up to rounding; single-sequence `forward` unchanged | `tests/contract/test_model_qwen3.py::test_mb1…` |
-| BE1–BE8 | Batch engine: oracle-exact under concurrency and preemption, mid-flight joins, EOS/length, one thread, per-step errors, validation and stop, timing order | `tests/contract/test_batch_engine.py` |
+| BE1–BE8 | Batch engine: oracle-exact under concurrency and preemption (resume fed prompt + streamed ids, token for token), mid-flight joins, EOS/length with exact stream and reason (EOS on the last allowed token is `eos`), one thread, per-step errors, validation and stop, timing order | `tests/contract/test_batch_engine.py` |
+| BE9–BE12 | The worker owns an immutable copy of each prompt; logits of the wrong shape fail the step; a dead worker closes admission and answers every request with `error`; a busy inbox cannot hold back a step (each turn takes at most what was queued when it began) | `test_b9…`–`test_b12…` |
+| TR | Trace (B1-batch §4, B5 §4): `arrive` (prompt ids, `t_submit` equal to the Done event's), `preempt` (step, streamed ids, blocks released), `decision`, `forward` (step, free blocks after reservation, per row arrival / kind / count / ids fed), `tokens`, `finish` | `tests/test_b1_batch_coverage.py`, `tests/test_bench_b5.py` |
 | B1 | B1-strict CPU through the batch engine and server, staggered and all at once (preempting) | `tests/b1/test_b1_cpu.py[batch-*]` |
 
 ## Known limits
 
-A forward that raises fails every request in that step (E5 holds per step). No chunked prefill:
+A forward that raises fails every request in that step (E5 holds per step). Packed rows are not
+bitwise equal to the same sequence run alone: every projection sees a different row count, so fp32
+rounding differs (about 3e-7 on CPU, 5e-5 on the GPU `math` backend in the 3.0 premise check). A
+greedy step whose top-two margin is that small can pick a different token than the sequential
+engine. B1 at batch > 1 judges E against R and O (B1.md §4), not against the sequential engine,
+so such a step is a strict-tier divergence and fails the gate; the GPU strict runs decide whether
+the pinned checkpoint has one. No chunked prefill:
 a prompt longer than the budget is refused at submit. Prefix caching is not supported by the batch
 engine yet (Phase 3 gate runs have it off, B1-batch D4).

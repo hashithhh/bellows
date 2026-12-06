@@ -23,12 +23,14 @@ def run_trace(model, cases, blocks, max_batch):
     eng.start()
     try:
         reqs = [eng.submit(p, 32, ignore_eos=True) for p, _ in cases for _ in range(2)]
+        sent = []
         for r in reqs:
-            while not isinstance(r.events.get(timeout=60), engine_mod.Done):
+            while not isinstance(done := r.events.get(timeout=60), engine_mod.Done):
                 pass
+            sent.append({"prompt_ids": list(r.prompt_ids), "t_submit": done.t_submit})
     finally:
         eng.stop()
-    return eng.trace, [p for p, _ in cases for _ in range(2)]
+    return eng.trace, sent
 
 
 @pytest.fixture(scope="module")
@@ -42,33 +44,57 @@ def pressure(lively, lively_cases):
 
 
 def test_pressure_trace_meets_g2_except_full_batch(pressure):
-    trace, prompts = pressure
-    c = cov.check(trace, prompts, "G2")
+    trace, sent = pressure
+    c = cov.check(trace, sent, "G2")
     r = c["requirements"]
     assert r["at_least_one_preemption"] and r["every_preemption_resumed_exactly"]
     assert r["every_victim_finished"] and r["every_request_finished"]
-    assert r["prompt_lengths_match"]
+    assert r["arrivals_follow_send_order"]
     # 20 blocks of 4 never hold 16 sequences: the 16-row requirement is missed, so G2 is invalid.
     assert not r["forward_with_16"] and not c["ok"]
 
 
+def resumed(e):
+    return e["ev"] == "forward" and any(row[1] == "resume" for row in e["rows"])
+
+
+def exact(trace, sent):
+    return cov.check(trace, sent, "G2")["requirements"]["every_preemption_resumed_exactly"]
+
+
 def test_tampered_resume_is_caught(pressure):
-    trace, prompts = pressure
+    trace, sent = pressure
+    assert exact(trace, sent)
+    # Same length, one wrong id: only an id-level check sees it.
     bad = copy.deepcopy(trace)
-    for e in bad:
-        if e["ev"] == "forward" and any(k == "resume" for _, k, _ in e["rows"]):
-            e["rows"] = [[a, k, f + 1 if k == "resume" else f] for a, k, f in e["rows"]]
-            break
-    assert not cov.check(bad, prompts, "G2")["requirements"]["every_preemption_resumed_exactly"]
-    dropped = [e for e in trace
-               if not (e["ev"] == "forward" and any(k == "resume" for _, k, _ in e["rows"]))]
-    assert not cov.check(dropped, prompts, "G2")["requirements"][
-        "every_preemption_resumed_exactly"]
+    e = next(e for e in bad if resumed(e))
+    row = next(row for row in e["rows"] if row[1] == "resume")
+    row[3][-1] = (row[3][-1] + 1) % 512
+    assert not exact(bad, sent)
+    # A dropped resume forward.
+    assert not exact([e for e in trace if not resumed(e)], sent)
+    # A preemption record whose tokens differ from what was streamed.
+    bad = copy.deepcopy(trace)
+    p = next(e for e in bad if e["ev"] == "preempt")
+    p["generated"][0] += 1
+    assert not exact(bad, sent)
+
+
+def test_send_order_is_checked(pressure):
+    trace, sent = pressure
+    ok = cov.check(trace, sent, "G2")["requirements"]["arrivals_follow_send_order"]
+    swapped = [sent[1], sent[0]] + sent[2:]
+    if sent[0]["prompt_ids"] == sent[1]["prompt_ids"]:
+        swapped = [sent[2]] + sent[1:2] + [sent[0]] + sent[3:]
+    assert ok and not cov.check(trace, swapped, "G2")["requirements"][
+        "arrivals_follow_send_order"]
+    unmatched = [dict(sent[0], t_submit=None)] + sent[1:]
+    assert not cov.check(trace, unmatched, "G2")["requirements"]["arrivals_follow_send_order"]
 
 
 def test_roomy_trace_has_no_preemption_and_g1_counts(lively, lively_cases):
-    trace, prompts = run_trace(lively, lively_cases, 240, 16)
-    c = cov.check(trace, prompts, "G1")
+    trace, sent = run_trace(lively, lively_cases, 240, 16)
+    c = cov.check(trace, sent, "G1")
     assert c["requirements"]["zero_preemptions"]
     assert c["requirements"]["forward_with_2_or_more"]
     assert c["requirements"]["every_request_finished"]

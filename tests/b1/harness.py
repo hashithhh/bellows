@@ -457,21 +457,24 @@ def stream(
 
 async def _stream(
     base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
-    first_token=None,
+    release=None, release_on="first_token",
 ):
-    """`first_token`: an asyncio.Event set once the first token event is read, or when the
-    request ends without one, so a staggered sender (B1-batch §3, G1) never waits forever."""
+    """`release`: an asyncio.Event a concurrent sender waits on before sending the next request
+    (B1-batch §3). `release_on="first_token"` (G1) sets it once the first token event is complete
+    (its closing blank line read); `"headers"` (G2) once the response headers arrived, which the
+    server sends only after the engine took the request, so sends reach the engine in order. It
+    is also set when the request ends, so a sender never waits forever."""
     try:
         return await _stream_inner(base_url, prompt, max_new_tokens, ignore_eos, vocab_size,
-                                   timeout, deadline, max_bytes, first_token)
+                                   timeout, deadline, max_bytes, release, release_on)
     finally:
-        if first_token is not None:
-            first_token.set()
+        if release is not None:
+            release.set()
 
 
 async def _stream_inner(
     base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
-    first_token,
+    release=None, release_on="first_token",
 ):
     import httpx
 
@@ -487,13 +490,16 @@ async def _stream_inner(
                 reader.raw.append(chunk.decode("utf-8", errors="replace"))
                 reader.fail("a line that is not UTF-8")
             reader.feed(line)
-        if first_token is not None and reader.ids:
-            first_token.set()
+            # A blank line closes an event: once one closes after a token, that token is read.
+            if release is not None and release_on == "first_token" and line == "" and reader.ids:
+                release.set()
 
     try:
         async with asyncio.timeout(deadline):
             async with httpx.AsyncClient(timeout=timeout) as client:
                 async with client.stream("POST", f"{base_url}/generate", json=body) as r:
+                    if release is not None and release_on == "headers":
+                        release.set()
                     if r.status_code != 200:
                         async for chunk in r.aiter_raw():
                             wire += chunk
@@ -742,29 +748,29 @@ SENDING = ("sequential", "staggered", "all")
 def capture_concurrent(base_url, requests, sending, *, vocab_size, timeout=600, deadline=None,
                        max_bytes=MAX_BODY_BYTES):
     """Send `requests` ([(text, max_new_tokens, ignore_eos)]) to one server concurrently and read
-    every stream to EOF (B1-batch §3). "all": every request at once, in order. "staggered":
-    request k+1 starts once request k's first token event has been read. Returns, per request,
-    (token_ids, final_event) or the Malformed it raised."""
+    every stream to EOF (B1-batch §3). "all": every request at once, in order (request k+1 once
+    request k's response headers arrived, so the engine takes them in send order; the streams stay
+    concurrent). "staggered": request k+1 starts once request k's first token event has been read.
+    Returns, per request, (token_ids, final_event) or the Malformed it raised."""
     if sending not in ("staggered", "all"):
         raise ValueError(f"sending must be 'staggered' or 'all', got {sending!r}")
 
-    async def one(req, first):
+    release_on = "first_token" if sending == "staggered" else "headers"
+
+    async def one(req, release):
         text, n, ignore_eos = req
         try:
             return await _stream(base_url, text, n, ignore_eos, vocab_size, timeout, deadline,
-                                 max_bytes, first)
+                                 max_bytes, release, release_on)
         except Malformed as error:
             return error
 
     async def main():
         tasks = []
         for req in requests:
-            first = asyncio.Event()
-            tasks.append(asyncio.create_task(one(req, first)))
-            if sending == "staggered":
-                await first.wait()
-            else:
-                await asyncio.sleep(0)  # let it start, keeping send order
+            release = asyncio.Event()
+            tasks.append(asyncio.create_task(one(req, release)))
+            await release.wait()
         return [await t for t in tasks]
 
     return asyncio.run(main())
@@ -787,13 +793,18 @@ def run_b1(
     timeout=600,
     deadline=None,
     sending="sequential",
+    coverage=None,
 ):
     """Run B1 over `prompts` ([(prompt_id, text)]) against the server at `base_url`.
 
     `sending`: "sequential" (Phases 1–2: one stream at a time) or, for B1 at batch > 1
     (docs/prereg/B1-batch.md §2–§3), "staggered" or "all": the 2 × len(prompts) streams, in the
     order prompt 0 true, prompt 0 false, prompt 1 true, …, are all captured concurrently first
-    (`capture_concurrent`), then judged exactly as in the sequential mode.
+    (`capture_concurrent`), then judged exactly as in the sequential mode. Those modes need
+    `coverage(sent)`: given, per request in send order, {"prompt_ids", "t_submit"} (t_submit from
+    its final event, None without one), it returns the engine-trace coverage of
+    `scripts/b1_batch_coverage.check`. The summary's verdict is then B1-batch §5's (see
+    `apply_batch_verdict`): a batch run never passes on B1.md's verdict alone.
 
     `r_greedy(prompt_ids)` is R's own continuation of `max_new_tokens` tokens, EOS ignored, for
     R judged by O. Its ids are checked like E's before O scores them. `timeout` bounds each HTTP
@@ -810,12 +821,20 @@ def run_b1(
     if sending not in SENDING:
         raise ValueError(f"sending must be one of {SENDING}, got {sending!r}")
     captured = None
+    if sending != "sequential" and coverage is None:
+        raise ValueError("a concurrent run needs `coverage`: B1-batch §5 judges the engine trace")
     if sending != "sequential":
         flat = capture_concurrent(
             base_url,
             [(text, max_new_tokens, flag) for _, text in prompts for flag in (True, False)],
             sending, vocab_size=vocab_size, timeout=timeout, deadline=deadline)
         captured = [flat[i:i + 2] for i in range(0, len(flat), 2)]
+        sent = []
+        for (_, text), pair in zip(prompts, captured):
+            for result in pair:
+                final = None if isinstance(result, Malformed) else result[1]
+                sent.append({"prompt_ids": list(encode(text)),
+                             "t_submit": None if final is None else final["timing"]["t_submit"]})
     records = []
     for index, (prompt_id, text) in enumerate(prompts):
         ids = list(encode(text))
@@ -878,7 +897,23 @@ def run_b1(
         rec["e_by_o"] = compare(o_score(ids, full), eps, full)
         # Both fp32: strict. Ids that are not ids are never scored; R's problem fails the prompt.
         rec["r_by_o"] = None if bad else compare(o_score(ids, r_tokens), None, r_tokens)
-    return {"prompts": records, "summary": summarize(records, eps, settings, calibration)}
+    result = {"prompts": records, "summary": summarize(records, eps, settings, calibration)}
+    if captured is not None:
+        result["coverage"] = coverage(sent)
+        apply_batch_verdict(result["summary"], result["coverage"])
+    return result
+
+
+def apply_batch_verdict(summary, coverage):
+    """B1-batch §5 in place: B1.md's verdict moves to `b1_verdict`, and `verdict` becomes the
+    batch verdict (validity, then correctness, then trace coverage), lower-cased like B1.md's."""
+    from scripts.b1_batch_coverage import verdict
+
+    batch = verdict(summary, coverage)
+    summary["b1_verdict"] = summary["verdict"]
+    summary["verdict"] = batch["verdict"].lower()
+    summary["batch_reasons"] = batch["reasons"]
+    return summary
 
 
 def evidence_problems(eps, settings, calibration):

@@ -49,6 +49,14 @@ MUTANTS = {
                               "                if self.blocks_for(n + 1) > free.num_free:\n                    step.admit_stop = \"blocks\"\n                    nxt = [w for w in self.waiting if self.blocks_for(len(w.prompt_ids) + len(w.generated) + 1) <= free.num_free]\n                    if not nxt:\n                        break\n                    self.waiting.remove(nxt[0])\n                    self.waiting.insert(0, nxt[0])\n                    continue\n")],
  "21-batch-no-release-on-finish": [(S, "        if seq.cache is not None:\n            seq.cache.release()\n            seq.cache = None\n        if seq in self.running:", "        if seq in self.running:")],
  "22-batch-positions-from-zero": [(Q, "            starts.append(0 if cache is None else len(cache))", "            starts.append(0)")],
+ # Batch-path EOS and length (B1-batch §6: the CPU EOS fallback must cover the batch engine) and
+ # the two B5 §2 admission rules, at their decision boundaries.
+ "23-batch-eos-not-stopping": [(B, "            if token in self.eos_ids and not s.ignore_eos:", "            if False:")],
+ "24-batch-length-before-eos": [(B, "            if token in self.eos_ids and not s.ignore_eos:\n                self._finish(s, \"eos\", None)\n            elif len(s.generated) == s.max_new_tokens:\n                self._finish(s, \"length\", None)",
+                                 "            if len(s.generated) == s.max_new_tokens:\n                self._finish(s, \"length\", None)\n            elif token in self.eos_ids and not s.ignore_eos:\n                self._finish(s, \"eos\", None)")],
+ "25-batch-eos-ignores-flag": [(B, "            if token in self.eos_ids and not s.ignore_eos:", "            if token in self.eos_ids:")],
+ "26-sched-admit-without-next-slot": [(S, "                if self.blocks_for(n + 1) > free.num_free:", "                if self.blocks_for(n) > free.num_free:")],
+ "27-sched-budget-charges-decode": [(S, "        budget = self.token_budget\n", "        budget = self.token_budget - len(step.decode)\n")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:
