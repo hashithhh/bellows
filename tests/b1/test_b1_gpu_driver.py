@@ -164,3 +164,66 @@ def test_a_stored_judge_refuses_a_query_it_never_scored():
     assert judge([1], [2])[0].top_ids[0] == 2
     with pytest.raises(KeyError):
         judge([1], [3])
+
+
+class Gated:
+    """An SSE server that holds each response's first token until the test releases it, and logs
+    when each request arrived, to check the staggered send rule (B1-batch §3, G1)."""
+
+    def __init__(self, n):
+        self.arrived, self.release = [], [threading.Event() for _ in range(n)]
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def do_POST(handler):
+                request = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])))
+                k = int(request["prompt"])
+                outer.arrived.append(k)
+                handler.send_response(200)
+                handler.send_header("Content-Type", "text/event-stream")
+                handler.end_headers()
+                handler.wfile.write(b": ok\n\n")
+                handler.wfile.flush()
+                outer.release[k].wait(10)
+                handler.wfile.write(body(E_TOKENS, [k]))
+
+            def log_message(handler, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+@pytest.mark.parametrize("sending", ["staggered", "all"])
+def test_capture_batch_send_rules(sending):
+    n = 4
+    gated = Gated(n)
+    out = {}
+
+    def run():
+        out["records"] = gpu.capture_batch(gated.url, [(str(k), True) for k in range(n)],
+                                           sending, timeout=10, deadline=20)
+
+    t = threading.Thread(target=run)
+    t.start()
+    time.sleep(0.5)
+    if sending == "staggered":
+        assert gated.arrived == [0], "request 1 was sent before request 0's first token"
+        for k in range(n):
+            gated.release[k].set()
+            time.sleep(0.3)
+            assert gated.arrived == list(range(min(k + 2, n)))
+    else:
+        assert sorted(gated.arrived) == list(range(n))
+        for e in gated.release:
+            e.set()
+    t.join(20)
+    records = out["records"]
+    assert [r["status"] for r in records] == [200] * n and all(not r["problem"] for r in records)
+    assert all(r["t_send_ns"] <= r["t_eof_ns"] for r in records)
+    assert [gpu.parse_capture(r, V) for r in records] == [E_TOKENS] * n
+    gated.server.shutdown()
+    gated.server.server_close()

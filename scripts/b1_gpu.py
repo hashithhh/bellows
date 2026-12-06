@@ -42,6 +42,11 @@ VOCAB_SIZE = 151936
 NEW_TOKENS = 128
 MAX_LEN = 302 + NEW_TOKENS  # the longest gate prompt plus the new tokens
 READ_TIMEOUT_S, DEADLINE_S = 60, 300
+# Batch runs (docs/prereg/B1-batch.md): a request may wait for admission for a long time with no
+# bytes, which is not a stall, so each read may take as long as the whole request.
+BATCH_TIMEOUT_S = 900
+BATCH_MAX = 16          # B1-batch §1 / proposed ADR-019
+BATCH_TOKEN_BUDGET = 2048
 KV_BLOCK_SIZE = 16  # ADR-011
 TIERS = {"strict": ("float32", "fp32", "math"), "bf16": ("bfloat16", "bf16", cal.BACKEND_B)}
 
@@ -86,8 +91,15 @@ def serve_entry(arguments):
 
         pool = KVPool(model.config, config["kv_blocks"], block_size=KV_BLOCK_SIZE,
                       dtype=model.dtype, device="cuda")
-    engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]),
-                    kv_pool=pool, prefix_cache=bool(config.get("prefix_cache")))
+    if config.get("batch"):  # Phase 3: the continuous-batching engine (B1-batch §1)
+        from bellows.batch_engine import BatchEngine
+
+        engine = BatchEngine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]),
+                             kv_pool=pool, max_batch=BATCH_MAX, token_budget=BATCH_TOKEN_BUDGET,
+                             trace=True)
+    else:
+        engine = Engine(model, max_len=config["max_len"], eos_ids=set(config["eos_ids"]),
+                        kv_pool=pool, prefix_cache=bool(config.get("prefix_cache")))
     engine.start()
     try:
         app = create_app(engine, Codec(config["model_dir"]))
@@ -108,10 +120,21 @@ def serve_entry(arguments):
         engine.stop()
         if config.get("stats_file"):  # per-request prefix hits, in request order (B9.md §1)
             Path(config["stats_file"]).write_text(json.dumps(engine.stats))
+        if config.get("trace_file") and getattr(engine, "trace", None) is not None:
+            Path(config["trace_file"]).write_text(json.dumps(engine.trace))
     torch.cuda.synchronize()
 
 
-async def _capture(base_url, body, timeout, deadline):
+async def _capture(base_url, body, timeout, deadline, first=None):
+    """`first`: an asyncio.Event set once a token event has arrived, or when the request ends."""
+    try:
+        return await _capture_inner(base_url, body, timeout, deadline, first)
+    finally:
+        if first is not None:
+            first.set()
+
+
+async def _capture_inner(base_url, body, timeout, deadline, first):
     import httpx
 
     limit = support_harness().MAX_BODY_BYTES
@@ -124,6 +147,8 @@ async def _capture(base_url, body, timeout, deadline):
                         "content-type")
                     async for chunk in r.aiter_raw():
                         record["body"] += chunk
+                        if first is not None and b'"token_id"' in record["body"]:
+                            first.set()
                         if len(record["body"]) > limit:
                             record["problem"] = "the response body passed the harness's limit"
                             break
@@ -132,6 +157,36 @@ async def _capture(base_url, body, timeout, deadline):
     except Exception as error:  # noqa: BLE001 - every failure is evidence, kept in the record
         record["problem"] = f"connection: {type(error).__name__}: {error}"
     return record
+
+
+def capture_batch(base_url, requests, sending, *, timeout=BATCH_TIMEOUT_S,
+                  deadline=BATCH_TIMEOUT_S):
+    """B1-batch §2–§3: every request ([(text, ignore_eos)]) to E concurrently, kept byte for byte.
+    "all": all at once, in order; "staggered": request k+1 once request k's first token event has
+    arrived. Each record also keeps client send and EOF times (perf_counter_ns)."""
+
+    async def one(text, ignore_eos, first):
+        body = {"prompt": text, "max_new_tokens": NEW_TOKENS, "ignore_eos": ignore_eos}
+        t_send = time.perf_counter_ns()
+        record = await _capture(base_url, body, timeout, deadline, first)
+        record["t_send_ns"], record["t_eof_ns"] = t_send, time.perf_counter_ns()
+        record["body"] = base64.b64encode(record["body"]).decode("ascii")
+        return record
+
+    async def main():
+        tasks = []
+        for text, ignore_eos in requests:
+            first = asyncio.Event()
+            tasks.append(asyncio.create_task(one(text, ignore_eos, first)))
+            if sending == "staggered":
+                await first.wait()
+            else:
+                await asyncio.sleep(0)
+        return [await t for t in tasks]
+
+    if sending not in ("staggered", "all"):
+        raise ValueError(sending)
+    return asyncio.run(main())
 
 
 def capture(base_url, text, ignore_eos, *, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S):
@@ -340,12 +395,16 @@ def command_run(args):
         "model_dir": str(args.model_dir), "dtype": torch_dtype, "port": port, "max_len": MAX_LEN,
         "eos_ids": list(EOS_IDS), "stop_file": str(work / "stop"), "kv_blocks": args.kv_blocks,
         "prefix_cache": args.prefix_cache, "stats_file": str(work / "e-stats.json"),
+        "batch": args.batch, "trace_file": str(work / "e-trace.json"),
     }))
     process, evidence = party(run_dir, "E", "serve_entry", e_backend, e_dtype, e_config)
     try:
         wait_healthy(base, process)
-        captures = {(text, mode): capture(base, text, mode)
-                    for _, text in prompts for mode in (True, False)}
+        order = [(text, mode) for _, text in prompts for mode in (True, False)]
+        if args.batch:
+            captures = dict(zip(order, capture_batch(base, order, args.batch)))
+        else:
+            captures = {(text, mode): capture(base, text, mode) for text, mode in order}
     finally:
         (work / "stop").touch()
         e_readbacks = support.finish_party(process, evidence, backend=e_backend, dtype=e_dtype,
@@ -380,7 +439,8 @@ def command_run(args):
             eos_ids=set(EOS_IDS), max_new_tokens=NEW_TOKENS,
             r_score=stored_judge(r_out["scores"]), o_score=stored_judge(o_out["scores"]),
             r_greedy=lambda ids: greedy[tuple(ids)], eps=eps, settings=settings,
-            calibration=calibration, timeout=READ_TIMEOUT_S, deadline=DEADLINE_S,
+            calibration=calibration, timeout=BATCH_TIMEOUT_S if args.batch else READ_TIMEOUT_S,
+            deadline=BATCH_TIMEOUT_S if args.batch else DEADLINE_S,
         )
     result["tier"] = args.tier
     result["kv_cache"] = ({"kind": "paged", "blocks": args.kv_blocks, "block_size": KV_BLOCK_SIZE,
@@ -388,6 +448,17 @@ def command_run(args):
                           if args.kv_blocks else {"kind": "contiguous"})
     if args.prefix_cache:
         result["prefix_hits"] = prefix_hits(work / "e-stats.json", prompts, codec)
+    if args.batch:
+        from scripts import b1_batch_coverage as coverage
+
+        result["batch"] = {"sending": args.batch, "max_batch": BATCH_MAX,
+                           "token_budget": BATCH_TOKEN_BUDGET, "timeout_s": BATCH_TIMEOUT_S,
+                           "rules_sha": coverage.rules_sha(ROOT)}
+        trace = json.loads((work / "e-trace.json").read_text())
+        prompt_ids = {text: codec.encode(text) for _, text in prompts}
+        result["coverage"] = coverage.check(trace, [prompt_ids[t] for t, _ in order],
+                                            run="G1" if args.batch == "staggered" else "G2")
+        result["batch_verdict"] = coverage.verdict(result["summary"], result["coverage"])
     result["e_backend"] = e_backend
     result["start_settings"] = {"E": e_readbacks["start"], "R": r_readbacks["start"],
                                 "O": o_readbacks["start"]}
@@ -398,6 +469,7 @@ def command_run(args):
                         for c in harness.COMPARISONS)
             out.write(json.dumps({"warmup": False, "metrics": {"divergent_steps": steps}}) + "\n")
     print(json.dumps({"verdict": result["summary"].get("verdict"),
+                      "batch_verdict": result.get("batch_verdict"),
                       "failures": result["summary"].get("failures", [])[:10],
                       "invalid": result["summary"].get("invalid", [])}, indent=1))
 
@@ -432,10 +504,15 @@ def main(argv=None):
                      help="serve E through a paged KV pool of this many 16-token blocks (Phase 2)")
     run.add_argument("--prefix-cache", action="store_true",
                      help="with --kv-blocks: turn the prefix cache on (B9.md §1 precondition)")
+    run.add_argument("--batch", choices=("staggered", "all"), default=None,
+                     help="with --kv-blocks: serve through the batch engine and send concurrently "
+                          "(B1-batch §3: staggered = G1, all = G2)")
     run.add_argument("--epsilon", type=float, help="bf16 tier: the ε copied into B1.md")
     run.add_argument("--calibration", type=Path, help="bf16 tier: the committed calibration.json")
     run.add_argument("--calibration-commit", help="bf16 tier: the full sha that committed it")
     args = parser.parse_args(argv)
+    if args.batch and (not args.kv_blocks or args.prefix_cache):
+        parser.error("--batch needs --kv-blocks and no --prefix-cache (B1-batch D4)")
     if args.tier == "bf16" and None in (args.epsilon, args.calibration, args.calibration_commit):
         parser.error("the bf16 tier needs --epsilon, --calibration and --calibration-commit")
     return command_run(args)

@@ -1,4 +1,5 @@
-"""ADR-017 (proposed): judge the cache-hit ("warm") streams of a B1 prefix-cache run by R and O.
+"""ADR-017: judge the cache-hit ("warm") streams of a B1 prefix-cache run by R and O. Also the
+ignore_eos=false streams of a B1 batch run (proposed ADR-018, docs/prereg/B1-batch.md §6).
 
 B9.md §1 sends each gate prompt twice with the prefix cache on: the ignore_eos=true stream runs
 cold, the ignore_eos=false stream reuses its blocks. B1 judges only the cold stream by R and O,
@@ -86,8 +87,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
 
     run = json.loads((args.run_dir / "b1.json").read_text())
-    if not run.get("kv_cache", {}).get("prefix_cache"):
-        raise ValueError(f"{args.run_dir} is not a prefix-cache run")
+    # Also batch runs with the cache off (docs/prereg/B1-batch.md §6): there the second stream
+    # ran in a different batch rather than on cached blocks; the judging is the same.
+    if not (run.get("kv_cache", {}).get("prefix_cache") or run.get("batch")):
+        raise ValueError(f"{args.run_dir} is neither a prefix-cache run nor a batch run")
     captures = {(c["prompt"], c["ignore_eos"]): c
                 for c in json.loads((args.run_dir / "captures.json").read_text())}
     codec = gpu.Codec(args.model_dir)
