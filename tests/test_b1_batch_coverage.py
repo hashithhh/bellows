@@ -146,14 +146,16 @@ def test_final_verdict_needs_validity_rules_and_mutation_score():
     b1 = {"batch_verdict": {"verdict": "PASS", "reasons": [], "provisional": True},
           "coverage": {"run": "G2"}, "batch": {"rules_sha": "a", "rules_sha_at_end": "a"},
           "tier": "strict"}
+    gpu = {"gpu_name": final.GPU_NAME}
     ok = {**final.REGISTERED, "valid": True, "invalid_reasons": [], "git_sha": "c" * 40,
-          "git_dirty": False, "dtype": "fp32"}
+          "git_dirty": False, "dtype": "fp32", "environment_start": gpu, "environment_end": gpu}
     assert final.combine(b1, ok, (26, 26))["verdict"] == "PASS"
     # Invalid, incomplete or off-protocol records (no validity flag, 75 W, the wrong dtype).
     for bad in (dict(ok, invalid_reasons=["power"]), {}, dict(ok, git_dirty=True),
                 dict(ok, git_sha=None), {k: v for k, v in ok.items() if k != "valid"},
                 dict(ok, expected_power_limit_w=75.0), dict(ok, dtype="bf16"),
-                dict(ok, preregistration_file="docs/prereg/B1.md")):
+                dict(ok, preregistration_file="docs/prereg/B1.md"),
+                dict(ok, environment_start={"gpu_name": "Fixture GPU"})):
         assert final.combine(b1, bad, (26, 26))["verdict"] == "INVALID", bad
     assert final.combine(b1, ok, None)["verdict"] == "INVALID"
     for batch in ({"rules_sha": "a", "rules_sha_at_end": "b"}, {}):
@@ -181,6 +183,12 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     # An engine-only kill is not the /generate path B1-batch §6 (b) asks for.
     engine_only = log.replace(", test_b1_strict_cpu[batch-all]", "")
     assert len(final.mutant_problems(engine_only, "b" * 40, same)) == 3
+    # A concatenated log: only the last run (the one naming the measured commit) counts.
+    survived = "".join(f"SURVIVED tests/mutants/{m}.patch\n" for m in final.EOS_MUTANTS)
+    two = f"{log}Baseline {'b' * 40}\n{survived}Mutation score: 23/26\n"
+    assert len(final.mutant_problems(two, "b" * 40, same)) == 3
+    assert final.mutation_score(two) == (23, 26)
+    assert final.mutation_score(f"{log}Baseline {'b' * 40}\n") is None
     # A real commit pair: HEAD's code equals HEAD's.
     import subprocess
 

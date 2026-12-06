@@ -15,12 +15,16 @@ import argparse
 import asyncio
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
 
 BLOCK_SIZE, BLOCKS, MAX_CONTEXT, MAX_BATCH, TOKEN_BUDGET = 16, 256, 2048, 16, 2048
 VOCAB_SIZE = 151936
+# scripts/measurement.py summarize(): the row-count error a registered early stop produces.
+SHORT_SAMPLES = re.compile(r"^measurement: workload: ValueError: expected \d+ warm-up and \d+ "
+                           r"measured rows, got \d+ total$")
 CLIENTS, REQUESTS_PER_CLIENT = 12, 4
 EVEN = (" hello" * 256, (23811,) * 256, 256)   # text, pinned ids, max_new_tokens
 ODD = (" hello" * 512, (23811,) * 512, 64)
@@ -104,12 +108,22 @@ def analyze(trace, requests):
     open_at = {a: e["t_submit_ns"] for a, e in arrive.items()}
     intervals = {a: [] for a in arrive}
     failures = []
+    resumed = set()
     for e in trace:
         if e["ev"] == "preempt":
+            if e["arrival"] not in arrive:
+                # A request carried over from an earlier cohort: a lost request (§5).
+                failures.append(f"arrival {e['arrival']} from an earlier cohort ran in this one")
+                continue
             open_at[e["arrival"]] = e["t_ns"]
         elif e["ev"] == "forward":
             for row in e["rows"]:
                 a, kind = row[0], row[1]
+                if a not in arrive:
+                    failures.append(f"arrival {a} from an earlier cohort ran in this one")
+                    continue
+                if kind == "resume":
+                    resumed.add(a)
                 if kind in ("prefill", "resume"):
                     if a not in open_at:
                         failures.append(f"arrival {a} prefilled while not waiting")
@@ -168,8 +182,10 @@ def analyze(trace, requests):
         "failures": failures,
         "prompt_ids_ok": all(r["prompt_ids_ok"] is not False for r in requests),
         "preemptions": len(preempts),
-        "preemption_exercised": bool(preempts) and not resumes
-        and {e["arrival"] for e in preempts} <= set(finish),
+        # §3 asks for at least one victim that had streamed a token, resumed and finished; a
+        # victim that went wrong is a failure above, not a reason to call the policy untested.
+        "preemption_exercised": any(e["streamed"] >= 1 and e["arrival"] in resumed
+                                    and e["arrival"] in finish for e in preempts),
         "max_wait_ms": max(all_intervals, default=0.0),
         "intervals_ms": all_intervals,
         "request_total_wait_ms": [sum(xs) for xs in intervals.values()],
@@ -429,14 +445,17 @@ def judge_campaign(record, check_streams):
         problems.append("returned prompt_token_ids differ from the pinned ids (§4)")
     # Warm-up failures count too: a broken request is a broken request.
     failures = [f"cohort {c['cohort']}: {f}" for c in cohorts for f in c["analysis"]["failures"]]
-    check = check_streams(cohorts)
     # A policy failure that was observed stands even if a later cohort went untested; only a
-    # prompt-id mismatch (§4: invalid before scoring) puts the attempt before any scoring.
+    # prompt-id mismatch (§4: invalid before scoring) puts the attempt before any scoring, so
+    # the judges never run on it.
     ids_ok = all(c["analysis"]["prompt_ids_ok"] for c in cohorts)
+    check = (check_streams(cohorts) if ids_ok
+             else {"pass": False, "skipped": "prompt ids differ from the pinned ids (§4)"})
     verdict = ("INVALID" if not ids_ok else "FAIL" if failures or not check["pass"]
                else "INVALID" if problems else "BOUNDED ON THIS WORKLOAD")
     # Provisional until `finalize` adds the measurement wrapper's validity record.
-    return {"verdict": verdict, "provisional": True, "problems": problems, "failures": failures[:50],
+    return {"verdict": verdict, "provisional": True, "stopped": stopped, "problems": problems,
+            "failures": failures[:50],
             "stream_check": check,
             "cohort_max_wait_ms": [c["analysis"]["max_wait_ms"] for c in measured],
             "preemptions": [c["analysis"]["preemptions"] for c in cohorts],
@@ -448,7 +467,7 @@ def finalize(run_dir):
     record makes the run INVALID whatever the workload found. Writes verdict.json."""
     from scripts import b1_run_support as support
 
-    from scripts.b1_batch_verdict import REGISTERED
+    from scripts.b1_batch_verdict import REGISTERED, gpu_problems
 
     # The wrapper's record first: when a start check fails it never launches B5, so b5.json may
     # be absent, and the attempt is still given its INVALID verdict with the recorded reasons.
@@ -475,11 +494,20 @@ def finalize(run_dir):
                 if isinstance(need, float) else got == need)
         if not same:
             invalid.append(f"measurement {key} is {got!r}, registered {need!r}")
+    invalid += gpu_problems(summary)
     try:
         b5 = support.read_json(run_dir / "b5.json")
     except (OSError, ValueError) as error:
         b5 = {}
         invalid.append(f"no readable b5.json (the workload did not finish): {error}")
+    if b5.get("verdict") == "FAIL" and b5.get("stopped"):
+        # The registered stop (§3) leaves fewer sample rows than the wrapper expects. That short
+        # file is the stop's own consequence, so it does not erase a FAIL observed before it;
+        # every other measurement problem still makes the attempt INVALID.
+        short = [r for r in invalid if SHORT_SAMPLES.search(r)]
+        if len(short) == 1 and len([r for r in invalid if r.startswith("measurement: ")]) == 1:
+            invalid = [r for r in invalid if r != short[0]
+                       and r != "no valid measurement record (summary.json invalid or incomplete)"]
     if not b5.get("provisional"):
         invalid.append("b5.json has no provisional verdict")
     result = {"verdict": "INVALID" if invalid else b5["verdict"],

@@ -56,6 +56,12 @@ def resume_problems(trace):
                     if a not in pending:
                         bad.append({"arrival": a, "why": "resume without a preemption"})
                         continue
+                    if a not in prompt:
+                        # Its arrival is outside this trace (a B5 cohort slice): a carried-over
+                        # request, reported, not a crash.
+                        bad.append({"arrival": a, "why": "resumed without an arrival record"})
+                        pending.pop(a)
+                        continue
                     want = prompt[a] + pending.pop(a)
                     if ids != want:
                         bad.append({"arrival": a, "why": f"resume fed {len(ids)} ids, not its "

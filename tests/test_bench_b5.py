@@ -93,6 +93,32 @@ def test_unmatched_or_short_stream_fails(cohort, small):
     assert any("client read" in f for f in failures)
 
 
+def test_carried_over_request_is_a_failure_not_a_crash(cohort, small):
+    trace, requests = cohort
+    bad = copy.deepcopy(trace)
+    f = next(e for e in bad if e["ev"] == "forward")
+    f["rows"] = f["rows"] + [[999, "resume", 3, [1, 2, 3]]]
+    bad.insert(bad.index(f), {"ev": "preempt", "arrival": 999, "t_ns": f["t_ns"], "step": 0,
+                              "streamed": 1, "generated": [1], "released": 1})
+    failures = b5.analyze(bad, copy.deepcopy(requests))["failures"]
+    assert any("earlier cohort" in x for x in failures)
+
+
+def test_one_lost_victim_fails_but_does_not_untest_the_policy(cohort, small):
+    """§3 needs one victim that streamed, resumed and finished; another victim lost is a §5
+    failure, not an untested policy."""
+    trace, requests = cohort
+    victims = []
+    for e in trace:
+        if e["ev"] == "preempt" and e["streamed"] >= 1 and e["arrival"] not in victims:
+            victims.append(e["arrival"])
+    assert len(victims) >= 2, victims
+    bad = [e for e in copy.deepcopy(trace)
+           if not (e["ev"] == "finish" and e["arrival"] == victims[0])]
+    a = b5.analyze(bad, copy.deepcopy(requests))
+    assert a["preemption_exercised"] and a["failures"]
+
+
 def test_vocab_size_is_the_pinned_models():
     from scripts.b1_gpu import VOCAB_SIZE
 
@@ -134,7 +160,11 @@ def test_policy_failure_is_not_hidden_as_invalid():
     record = {"cohorts": untested, "stopped": "cohort 2 exercised no preemption (§3)"}
     assert b5.judge_campaign(record, passing)["verdict"] == "FAIL"
     untested[1]["analysis"]["prompt_ids_ok"] = False
-    assert b5.judge_campaign(record, passing)["verdict"] == "INVALID"
+
+    def never(_):
+        raise AssertionError("the judges ran on a prompt-id mismatch")
+
+    assert b5.judge_campaign(record, never)["verdict"] == "INVALID"
 
 
 def test_client_holds_the_stream_to_the_server_contract():
@@ -184,28 +214,42 @@ def test_failed_warmup_is_not_bounded():
 def b5_summary(**changes):
     from scripts.b1_batch_verdict import REGISTERED
 
+    from scripts.b1_batch_verdict import GPU_NAME
+
+    gpu = {"gpu_name": GPU_NAME}
     return {**REGISTERED, "preregistration_file": "bench/prereg/B5.md", "dtype": "bf16",
-            "valid": True, "invalid_reasons": [], "git_sha": "c", "git_dirty": False, **changes}
+            "valid": True, "invalid_reasons": [], "git_sha": "c", "git_dirty": False,
+            "environment_start": gpu, "environment_end": gpu, **changes}
 
 
 def test_finalize_needs_a_valid_registered_measurement(tmp_path):
     from scripts import b1_run_support as support
 
-    def final(summary, b5_json=True):
+    def final(summary, b5_json=True, **b5_fields):
         for name in ("summary.json", "verdict.json", "b5.json"):
             (tmp_path / name).unlink(missing_ok=True)
         if b5_json:
             support.write_json(tmp_path / "b5.json", {"verdict": "BOUNDED ON THIS WORKLOAD",
                                                       "provisional": True, "problems": [],
-                                                      "failures": []})
+                                                      "failures": [], **b5_fields})
         support.write_json(tmp_path / "summary.json", summary)
         return b5.finalize(tmp_path)
 
     assert final(b5_summary())["verdict"] == "BOUNDED ON THIS WORKLOAD"
     for bad in (b5_summary(invalid_reasons=["end: power"], valid=False),
                 {k: v for k, v in b5_summary().items() if k != "valid"},
-                b5_summary(expected_power_limit_w=75.0), b5_summary(dtype="fp32")):
+                b5_summary(expected_power_limit_w=75.0), b5_summary(dtype="fp32"),
+                b5_summary(environment_end={"gpu_name": "NVIDIA GeForce RTX 4090"})):
         assert final(bad)["verdict"] == "INVALID", bad
+    # A FAIL before the registered §3 stop survives the short sample file that stop leaves,
+    # and only that: a power problem beside it still makes the attempt INVALID.
+    short = "workload: ValueError: expected 1 warm-up and 5 measured rows, got 3 total"
+    stopped = {"verdict": "FAIL", "stopped": "cohort 2 exercised no preemption (§3)"}
+    assert final(b5_summary(valid=False, invalid_reasons=[short]), **stopped)["verdict"] == "FAIL"
+    assert final(b5_summary(valid=False, invalid_reasons=[short, "end: power"]),
+                 **stopped)["verdict"] == "INVALID"
+    assert final(b5_summary(valid=False, invalid_reasons=[short]),
+                 verdict="FAIL")["verdict"] == "INVALID"
     # A failed start check never launches B5: still a verdict, with the wrapper's reason.
     v = final(b5_summary(invalid_reasons=["start: AC offline"], valid=False), b5_json=False)
     assert v["verdict"] == "INVALID" and "measurement: start: AC offline" in v["reasons"]
@@ -235,6 +279,8 @@ def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
             "kv_cache": {"blocks": blocks, "block_size": 16, "prefix_cache": False}})
         support.write_json(d / "summary.json", {
             **final.REGISTERED, "dtype": "bf16", "git_sha": head, "git_dirty": False,
+            "environment_start": {"gpu_name": final.GPU_NAME},
+            "environment_end": {"gpu_name": final.GPU_NAME},
             "valid": not invalid, "invalid_reasons": list(invalid), **summary})
         inputs = {f: final.file_sha256(d / f) for f in ("b1.json", "summary.json")}
         support.write_json(d / "verdict.json", {"verdict": "PASS", "provisional": "PASS",

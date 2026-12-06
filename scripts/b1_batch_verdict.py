@@ -35,13 +35,21 @@ SERVER_PATH_TESTS = ("test_batch_eos_on_the_last_allowed_token_through_the_serve
 REGISTERED = {"preregistration_file": "docs/prereg/B1-batch.md", "model_id": "Qwen/Qwen3-0.6B",
               "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
               "expected_power_limit_w": 60.0}
+GPU_NAME = "NVIDIA GeForce RTX 4050 Laptop GPU"
 TIER_DTYPE = {"strict": "fp32", "bf16": "bf16"}
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def last_run(text):
+    """The part of a log from its last Baseline line: a concatenated log cannot lend an earlier
+    run's kills or score to the run that names the measured commit."""
+    starts = [m.start() for m in BASELINE.finditer(text)]
+    return text[starts[-1]:] if starts else text
+
+
 def mutation_score(text):
-    """(killed, total) from the last score line of a run_mutants.sh log, or None."""
-    found = SCORE.findall(text)
+    """(killed, total) from the last run's score line of a run_mutants.sh log, or None."""
+    found = SCORE.findall(last_run(text))
     return tuple(map(int, found[-1])) if found else None
 
 
@@ -65,6 +73,7 @@ def mutant_problems(text, measured_commit, same_code=None):
     elif not measured_commit or not same_code(baseline[-1], measured_commit):
         problems.append(f"the mutants ran on {baseline[-1][:12]}, whose src/ and tests/ differ "
                         "from the measured commit's")
+    text = last_run(text)
     for name in EOS_MUTANTS:
         lines = re.findall(rf"^KILLED tests/mutants/{re.escape(name)}\.patch: (.*)$", text, re.M)
         killers = [t.strip() for t in lines[-1].split(",")] if lines else []
@@ -90,7 +99,15 @@ def measurement_problems(summary, tier):
                 else isinstance(got, (int, float)) and float(got) == need)
         if not same:
             problems.append(f"measurement {key} is {got!r}, registered {need!r}")
+    problems += gpu_problems(summary)
     return problems
+
+
+def gpu_problems(summary):
+    """The registered GPU, at both ends of the attempt."""
+    names = [(summary.get(f"environment_{end}") or {}).get("gpu_name") for end in ("start", "end")]
+    return [] if names == [GPU_NAME, GPU_NAME] else [
+        f"measurement GPU is {names!r}, registered {GPU_NAME!r}"]
 
 
 def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
