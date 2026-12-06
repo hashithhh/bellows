@@ -46,9 +46,10 @@ Each tier (strict fp32, bf16) runs both workloads: **four gate runs**.
 Arithmetic from the gate prompts and the pinned tokenizer (2026-12-06). A stream's KV holds at most
 prompt + 127 tokens (the last generated token is never fed back): 8–27 blocks per stream. Each
 prompt has two streams, so any 16 streams hold at most 2 × (27 + 18 + 18 + 17 + 17 + 17 + 14 + 12)
-= **280 blocks**: G1's 320 can never run out, so G1 cannot preempt. Any 16 streams hold at least
-**142 blocks** at the end, more than G2's 64, and the largest single stream (27 blocks) fits 64
-alone. HTTP timing decides the exact schedule in both runs, so every coverage requirement in §4 is
+= **280 blocks**: G1's 320 can never run out, so G1 cannot preempt. Sixteen streams that all run
+to 128 tokens hold at least **142 blocks** at the end, more than G2's 64 (EOS could shorten
+streams, and their peaks need not coincide, so this makes preemption likely, not certain), and
+the largest single stream (27 blocks) fits 64 alone. HTTP timing decides the exact schedule in both runs, so every coverage requirement in §4 is
 checked on the **recorded** engine trace, not assumed from the send rule.
 
 ## 4. Engine trace and coverage requirements (D3)
@@ -66,20 +67,24 @@ Coverage, checked by script on the trace:
 - **G1:** at least one forward with ≥ 2 requests; at least one forward that prefills one request
   while decoding another; at least 30 requests that joined while another was running (the send
   rule makes all 77 likely; 30 is the floor that counts); **zero preemptions**.
-- **G2:** at least one forward with 16 requests; at least one preemption of a request that had
-  already streamed ≥ 1 token, whose blocks were released, whose resume forward fed exactly prompt +
-  streamed tokens, and which then finished.
+- **G2:** at least one forward with 16 requests; at least one preemption. **Every** preempted
+  request (each has streamed ≥ 1 token, since it was running) released its blocks, had a resume
+  forward that fed exactly its prompt + the tokens it had streamed at that preemption, and then
+  finished; a victim without such a resume record fails this requirement.
 - **Both:** every request ended with `Done`.
 
 ## 5. Verdict (D3)
 
-Correctness failures are never downgraded by missing coverage.
+B1.md's validity rules come first and are unchanged: a non-finite O logit (broken oracle), a D7
+read-back or environment record that is missing or differs, a missing §9 field, or an invalid
+measurement environment makes the run **INVALID**, whatever else happened. Every result lists
+every reason that applies, so an invalid run that also diverged says both.
 
-| Condition | Verdict |
+| Condition (first matching row decides) | Verdict |
 |---|---|
-| Any B1.md failure on any stream (divergence in strict, divergence ≥ ε in bf16 against R or O, R-by-O divergence in either tier, malformed stream, wrong token count, non-finite R logit, §8 EOS rule) | **FAIL**, whatever the coverage |
-| No failure, but a §4 coverage requirement missed (including any preemption in G1) | **INVALID**: the claim was not tested. Investigated before any new attempt (B1.md §11 retry rule) |
-| Environment invalid (B1.md §9, D7 read-backs, power, lock) | **INVALID** |
+| Any B1.md validity rule broken (above) | **INVALID**; observed divergences reported alongside; B1.md §11 retry rule |
+| Any B1.md failure on any stream (divergence in strict; divergence ≥ ε against R or O in bf16; R-by-O divergence in either tier; malformed stream; wrong token count; non-finite R logit; §8 EOS rule) | **FAIL**, whatever the coverage |
+| A §4 coverage requirement missed, including any preemption in G1 (which breaks the pool bound of §3 and means a scheduler or accounting bug) | **INVALID**: the claim was not tested; investigated before any new attempt |
 | None of the above | **PASS** |
 
 **3.4 passes when all four runs pass.** No B5 number (bf16) counts before both bf16 runs pass; a
@@ -108,9 +113,10 @@ Rules that hold whatever he decides:
   recorded as **FAIL**. As evidence, the `ignore_eos=false` streams are scored by R and O with a
   cache-off variant of `scripts/b1_warm_judge.py` (the current script requires prefix hits),
   committed before the first bf16 attempt.
-- EOS coverage: if R reaches no EOS on the gate (as in every earlier GPU run), the EOS claim rests
-  on the CPU fallback of B1.md §8, which must then drive EOS through the **batch** engine and
-  server, with the EOS mutants applied to the batch path and killed. Otherwise no EOS claim.
+- EOS coverage is claimed only from (a) a valid EOS stop observed in a gate stream through the
+  batch server, or else (b) the CPU fallback of B1.md §8 driven through the **batch** engine and
+  server, with the EOS mutants applied to the batch path and killed. This covers the bf16 case
+  where R reaches EOS but E, after an allowed near-tie, does not. Neither ⇒ no EOS claim.
 
 ## 7. B5's use of this gate
 
