@@ -77,3 +77,31 @@ engine text; three prefix-cache mutants added. Run with
 **14/14 killed**. 13-prefix-key-ignores-parent is killed only by the contract test
 `test_c2_parent_matters` (a block's tokens matched at another position); the B1 prompts never
 repeat a block's tokens at a different position, so B1 alone would not see it.
+
+## Phase 3: scheduler, batch engine and packed forward (2026-12-06)
+
+B1 CPU also runs `[batch-staggered]` (240 blocks of 4, no preemption) and `[batch-all]` (20 blocks,
+preempting) through the batch engine and server, plus an EOS-at-the-length-limit case through
+`/generate`. Mutants 16–27 were added; 1 was re-anchored to the packed forward. Run with
+`scripts/run_mutants.sh tests/b1/test_b1_cpu.py tests/contract/test_kv_prefix_cache.py
+tests/contract/test_scheduler.py tests/contract/test_batch_engine.py
+tests/test_b1_batch_coverage.py` on a clean checkout of `80b8f28`, CPU: **26/26 killed**.
+Survivor 9 is unchanged.
+
+| Patch | Killed by (B1 CPU gate where it applies) |
+|---|---|
+| 16-batch-resume-feeds-prompt-only | `[batch-all]`, SC4, BE3, coverage resume checks |
+| 17-batch-decode-feeds-first-token | `[batch-staggered]`, `[batch-all]`, EOS-at-limit |
+| 18-batch-logits-row-off-by-one | `[batch-staggered]`, `[batch-all]`, BE1, BE2 |
+| 19-batch-victim-oldest | `[batch-all]`, SC4, SC7 |
+| 20-batch-head-overtaken | SC2, SC7 only. Admission order does not change any token, so B1 cannot see it; the scheduler tests and B5's overtaken-head check do |
+| 21-batch-no-release-on-finish | `[batch-staggered]`, `[batch-all]`, SC7 |
+| 22-batch-positions-from-zero | every B1 CPU case |
+| 23-batch-eos-not-stopping | `[batch-staggered]`, `[batch-all]`, EOS-at-limit, BE4 |
+| 24-batch-length-before-eos | EOS-at-limit through `/generate` (both send rules), BE4 |
+| 25-batch-eos-ignores-flag | `[batch-staggered]`, `[batch-all]`, BE4 |
+| 26-sched-admit-without-next-slot | SC2 boundary only. It changes when a request is admitted, not its tokens |
+| 27-sched-budget-charges-decode | SC3 boundary only, for the same reason |
+
+So the batch-path EOS mutants (23–25) are killed through the batch engine and server, which is
+the CPU EOS fallback B1-batch §6 (b) requires.
