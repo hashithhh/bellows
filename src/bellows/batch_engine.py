@@ -1,0 +1,198 @@
+"""The continuous-batching engine thread (3.1–3.3): many requests share each forward.
+
+Spec: docs/specs/scheduler.md. Same caller-side contract as `bellows.engine.Engine` (submit,
+Token events, one Done), so the server serves either. ADR-009 still holds: only this thread
+touches the model, the pool and the scheduler. Each loop turn takes new arrivals off the inbox,
+asks the scheduler for a step, runs it as one `forward_batch` (prefills and decodes together,
+ADR-014) and streams one token per sequence in it.
+
+The Phase 1/2 `Engine` is untouched and stays the sequential baseline.
+"""
+
+from __future__ import annotations
+
+import itertools
+import queue
+import threading
+import time
+from collections.abc import Collection, Sequence as Seq
+from dataclasses import dataclass
+
+import torch
+
+from bellows.engine import Done, Request, Token
+from bellows.scheduler import Scheduler, Sequence
+
+_STOP = object()
+
+
+@dataclass
+class BatchRequest(Request):
+    t_submit_ns: int = 0     # perf_counter_ns at submit: B5's waiting intervals start here
+
+
+class BatchEngine:
+    def __init__(self, model, *, max_len: int, eos_ids: Collection[int], kv_pool,
+                 max_batch: int = 16, token_budget: int | None = None, trace: bool = False):
+        self.model = model
+        self.max_len = max_len
+        self.eos_ids = frozenset(int(i) for i in eos_ids)
+        self.vocab_size = model.config.vocab_size
+        self.device = next(model.parameters()).device
+        self.pool = kv_pool
+        # Budget defaults to max_len: with no chunked prefill any one sequence fits a step.
+        self.scheduler = Scheduler(kv_pool, max_batch=max_batch,
+                                   token_budget=max_len if token_budget is None else token_budget)
+        self.stats = {"steps": 0, "preemptions": 0, "max_batch_seen": 0}
+        # B1-batch §4 and B5 §4 read this; recording costs a dict per step, so it is opt-in.
+        self.trace: list[dict] | None = [] if trace else None
+        self._inbox: queue.Queue = queue.Queue()
+        self._ids = itertools.count()
+        self._arrivals = itertools.count()   # engine-thread order: the scheduler's arrival
+        self._thread: threading.Thread | None = None
+        self._stopping = threading.Event()
+        self._lock = threading.Lock()        # open/closed state together with the inbox put
+        self._open = False
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                raise RuntimeError("engine already started")
+            self._thread = threading.Thread(target=self._run, name="bellows-batch-engine",
+                                            daemon=True)
+            self._open = True
+            self._thread.start()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        with self._lock:
+            self._open = False
+        self._stopping.set()
+        self._inbox.put(_STOP)
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def is_alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def submit(self, prompt_ids: Seq[int], max_new_tokens: int, *,
+               ignore_eos: bool = False) -> BatchRequest:
+        prompt = [int(t) for t in prompt_ids]
+        if not prompt:
+            raise ValueError("prompt_ids is empty")
+        if max_new_tokens < 1:
+            raise ValueError(f"max_new_tokens must be at least 1, got {max_new_tokens}")
+        bad = [t for t in prompt if not 0 <= t < self.vocab_size]
+        if bad:
+            raise ValueError(f"token ids outside [0, {self.vocab_size}): {bad[:5]}")
+        if len(prompt) + max_new_tokens > self.max_len:
+            raise ValueError(f"{len(prompt)} prompt + {max_new_tokens} new tokens exceed "
+                             f"max_len {self.max_len}")
+        # A request the pool or a step can never hold alone would wait forever (B5 §2).
+        self.scheduler.check(len(prompt), max_new_tokens)
+        with self._lock:
+            if not self._open:
+                raise RuntimeError("engine is not running")
+            request = BatchRequest(next(self._ids), prompt, max_new_tokens, ignore_eos,
+                                   time.perf_counter(), t_submit_ns=time.perf_counter_ns())
+            self._inbox.put(request)
+        return request
+
+    # Everything below runs on the engine thread only.
+
+    def _record(self, event: str, **fields) -> None:
+        if self.trace is not None:
+            self.trace.append({"ev": event, "t_ns": time.perf_counter_ns(), **fields})
+
+    def _take(self, item) -> bool:
+        """Handle one inbox item; False means stop."""
+        if item is _STOP:
+            return False
+        seq = Sequence(arrival=next(self._arrivals), prompt_ids=item.prompt_ids,
+                       max_new_tokens=item.max_new_tokens, ignore_eos=item.ignore_eos,
+                       payload={"request": item, "t_first": None})
+        self.scheduler.add(seq)
+        self._record("arrive", req=item.id, arrival=seq.arrival, t_submit_ns=item.t_submit_ns,
+                     prompt_len=len(item.prompt_ids))
+        return True
+
+    def _run(self) -> None:
+        running = True
+        while running and not self._stopping.is_set():
+            # Block only when idle; otherwise just collect whatever arrived during the last step.
+            if not self.scheduler.has_work():
+                running = self._take(self._inbox.get())
+            while running:
+                try:
+                    running = self._take(self._inbox.get_nowait())
+                except queue.Empty:
+                    break
+            if not running or self._stopping.is_set() or not self.scheduler.has_work():
+                continue
+            self._step()
+        self._cancel_all()
+
+    def _step(self) -> None:
+        step = self.scheduler.schedule()
+        for victim in step.preempted:
+            self.stats["preemptions"] += 1
+            self._record("preempt", req=victim.payload["request"].id, arrival=victim.arrival,
+                         streamed=len(victim.generated), released=step.released[victim.arrival])
+        self._record("decision", **step.snapshot, admitted=[s.arrival for s in step.prefill],
+                     stop=step.admit_stop, budget_left=step.budget_left, at_stop=step.at_stop,
+                     preempted=[s.arrival for s in step.preempted])
+        batch = step.batch
+        if not batch:
+            # has_work() with nothing runnable means every running sequence was preempted in a
+            # step, which schedule() rules out; fail loudly rather than spin.
+            raise RuntimeError("scheduler returned an empty step with work pending")
+        feeds = [s.to_feed() for s in batch]
+        kinds = (["decode"] * len(step.decode)
+                 + ["resume" if s.generated else "prefill" for s in step.prefill])
+        self._record("forward", step=self.stats["steps"],
+                     rows=[[s.arrival, k, len(f)] for s, k, f in zip(batch, kinds, feeds)])
+        self.stats["steps"] += 1
+        self.stats["max_batch_seen"] = max(self.stats["max_batch_seen"], len(batch))
+        try:
+            logits = self.model.forward_batch(
+                [(torch.tensor(f, dtype=torch.long, device=self.device), s.cache)
+                 for s, f in zip(batch, feeds)])
+            # argmax returns the first maximal index: ties to the lowest id (ADR-010).
+            tokens = logits.argmax(dim=-1).tolist()
+        except Exception as e:
+            # One forward serves every sequence in it, so a failure fails them all (E5 holds per
+            # step, not per request); the engine keeps serving the rest.
+            for s in batch:
+                self._finish(s, "error", f"{type(e).__name__}: {e}")
+            return
+        now = time.perf_counter()
+        self._record("tokens", step=self.stats["steps"] - 1,
+                     out=[[s.arrival, t] for s, t in zip(batch, tokens)])
+        for s, token in zip(batch, tokens):
+            s.generated.append(token)
+            if s.payload["t_first"] is None:
+                s.payload["t_first"] = now
+            s.payload["request"].events.put(Token(token))
+            if token in self.eos_ids and not s.ignore_eos:
+                self._finish(s, "eos", None)
+            elif len(s.generated) == s.max_new_tokens:
+                self._finish(s, "length", None)
+
+    def _finish(self, seq: Sequence, reason: str, error: str | None) -> None:
+        # Blocks go back before Done, so a client that sees Done sees a pool without them.
+        self.scheduler.finish(seq)
+        request = seq.payload["request"]
+        self._record("finish", req=request.id, arrival=seq.arrival, reason=reason,
+                     tokens=len(seq.generated), preemptions=seq.preemptions)
+        request.events.put(Done(reason, error, request.t_submit, seq.payload["t_first"],
+                                time.perf_counter()))
+
+    def _cancel_all(self) -> None:
+        for seq in list(self.scheduler.running) + list(self.scheduler.waiting):
+            self._finish(seq, "cancelled", None)
+        while True:  # stop() closed the inbox first, so this drain sees every queued request
+            try:
+                item = self._inbox.get_nowait()
+            except queue.Empty:
+                return
+            if item is not _STOP:
+                item.events.put(Done("cancelled", None, item.t_submit, None, time.perf_counter()))

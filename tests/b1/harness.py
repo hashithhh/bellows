@@ -456,7 +456,22 @@ def stream(
 
 
 async def _stream(
-    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes
+    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
+    first_token=None,
+):
+    """`first_token`: an asyncio.Event set once the first token event is read, or when the
+    request ends without one, so a staggered sender (B1-batch §3, G1) never waits forever."""
+    try:
+        return await _stream_inner(base_url, prompt, max_new_tokens, ignore_eos, vocab_size,
+                                   timeout, deadline, max_bytes, first_token)
+    finally:
+        if first_token is not None:
+            first_token.set()
+
+
+async def _stream_inner(
+    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
+    first_token,
 ):
     import httpx
 
@@ -472,6 +487,8 @@ async def _stream(
                 reader.raw.append(chunk.decode("utf-8", errors="replace"))
                 reader.fail("a line that is not UTF-8")
             reader.feed(line)
+        if first_token is not None and reader.ids:
+            first_token.set()
 
     try:
         async with asyncio.timeout(deadline):
@@ -718,6 +735,41 @@ def token_problems(tokens, vocab_size):
     return [i for i, t in enumerate(tokens) if not is_int(t) or not 0 <= t < vocab_size]
 
 
+SENDING = ("sequential", "staggered", "all")
+
+
+
+def capture_concurrent(base_url, requests, sending, *, vocab_size, timeout=600, deadline=None,
+                       max_bytes=MAX_BODY_BYTES):
+    """Send `requests` ([(text, max_new_tokens, ignore_eos)]) to one server concurrently and read
+    every stream to EOF (B1-batch §3). "all": every request at once, in order. "staggered":
+    request k+1 starts once request k's first token event has been read. Returns, per request,
+    (token_ids, final_event) or the Malformed it raised."""
+    if sending not in ("staggered", "all"):
+        raise ValueError(f"sending must be 'staggered' or 'all', got {sending!r}")
+
+    async def one(req, first):
+        text, n, ignore_eos = req
+        try:
+            return await _stream(base_url, text, n, ignore_eos, vocab_size, timeout, deadline,
+                                 max_bytes, first)
+        except Malformed as error:
+            return error
+
+    async def main():
+        tasks = []
+        for req in requests:
+            first = asyncio.Event()
+            tasks.append(asyncio.create_task(one(req, first)))
+            if sending == "staggered":
+                await first.wait()
+            else:
+                await asyncio.sleep(0)  # let it start, keeping send order
+        return [await t for t in tasks]
+
+    return asyncio.run(main())
+
+
 def run_b1(
     prompts,
     *,
@@ -734,8 +786,14 @@ def run_b1(
     calibration=None,
     timeout=600,
     deadline=None,
+    sending="sequential",
 ):
     """Run B1 over `prompts` ([(prompt_id, text)]) against the server at `base_url`.
+
+    `sending`: "sequential" (Phases 1–2: one stream at a time) or, for B1 at batch > 1
+    (docs/prereg/B1-batch.md §2–§3), "staggered" or "all": the 2 × len(prompts) streams, in the
+    order prompt 0 true, prompt 0 false, prompt 1 true, …, are all captured concurrently first
+    (`capture_concurrent`), then judged exactly as in the sequential mode.
 
     `r_greedy(prompt_ids)` is R's own continuation of `max_new_tokens` tokens, EOS ignored, for
     R judged by O. Its ids are checked like E's before O scores them. `timeout` bounds each HTTP
@@ -749,30 +807,45 @@ def run_b1(
     if not is_int(max_new_tokens) or max_new_tokens < 1:
         raise ValueError(f"max_new_tokens must be an integer >= 1, got {max_new_tokens!r}")
     eos_ids = set(eos_ids)
+    if sending not in SENDING:
+        raise ValueError(f"sending must be one of {SENDING}, got {sending!r}")
+    captured = None
+    if sending != "sequential":
+        flat = capture_concurrent(
+            base_url,
+            [(text, max_new_tokens, flag) for _, text in prompts for flag in (True, False)],
+            sending, vocab_size=vocab_size, timeout=timeout, deadline=deadline)
+        captured = [flat[i:i + 2] for i in range(0, len(flat), 2)]
     records = []
-    for prompt_id, text in prompts:
+    for index, (prompt_id, text) in enumerate(prompts):
         ids = list(encode(text))
         rec = {"prompt": prompt_id, "prompt_tokens": len(ids)}
         records.append(rec)
         try:
-            full, final = stream(
-                base_url,
-                text,
-                max_new_tokens,
-                ignore_eos=True,
-                vocab_size=vocab_size,
-                timeout=timeout,
-                deadline=deadline,
-            )
-            stopped, final_eos = stream(
-                base_url,
-                text,
-                max_new_tokens,
-                ignore_eos=False,
-                vocab_size=vocab_size,
-                timeout=timeout,
-                deadline=deadline,
-            )
+            if captured is not None:
+                for result in captured[index]:
+                    if isinstance(result, Malformed):
+                        raise result
+                (full, final), (stopped, final_eos) = captured[index]
+            else:
+                full, final = stream(
+                    base_url,
+                    text,
+                    max_new_tokens,
+                    ignore_eos=True,
+                    vocab_size=vocab_size,
+                    timeout=timeout,
+                    deadline=deadline,
+                )
+                stopped, final_eos = stream(
+                    base_url,
+                    text,
+                    max_new_tokens,
+                    ignore_eos=False,
+                    vocab_size=vocab_size,
+                    timeout=timeout,
+                    deadline=deadline,
+                )
         except Malformed as error:
             rec["malformed"] = error.record()
             continue

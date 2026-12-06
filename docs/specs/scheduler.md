@@ -1,0 +1,48 @@
+# Spec: `src/bellows/scheduler.py` and `src/bellows/batch_engine.py` (Phase 3)
+
+Contract, not design. Drafted 2026-12-06.
+Policy and constants: `bench/prereg/B5.md` §2 (proposed ADR-019); preemption by recompute
+(ADR-013); one mixed prefill + decode forward per step, no chunked prefill (ADR-014); one engine
+thread owns model, pool and scheduler (ADR-009).
+
+## Interface
+
+```python
+class Scheduler:
+    def __init__(self, pool: KVPool, *, max_batch: int = 16, token_budget: int): ...
+    def check(self, prompt_len: int, max_new_tokens: int) -> None: ...   # ValueError if never fits
+    def add(self, seq: Sequence) -> None: ...
+    def schedule(self) -> Step: ...      # reserves blocks; preempts; admits
+    def finish(self, seq: Sequence) -> None: ...
+    def has_work(self) -> bool: ...
+
+class BatchEngine:                       # same caller contract as bellows.engine.Engine
+    def __init__(self, model, *, max_len, eos_ids, kv_pool, max_batch=16,
+                 token_budget=None, trace=False): ...
+    start, stop, is_alive, submit        # submit also refuses what the pool/budget never holds
+    stats: dict                          # steps, preemptions, max_batch_seen
+    trace: list[dict] | None             # B1-batch §4, B5 §4 records
+
+class Qwen3:
+    def forward_batch(self, batch: list[tuple[Tensor, cache]]) -> Tensor: ...  # [len(batch), V]
+```
+
+## Invariants and tests
+
+| # | Invariant | Test |
+|---|---|---|
+| SC1 | Admission in arrival order, up to `max_batch` | `tests/contract/test_scheduler.py::test_sc1…` |
+| SC2 | Strict FCFS: a head that does not fit blocks smaller followers | `test_sc2…` |
+| SC3 | Budget counts prefill tokens only | `test_sc3…` |
+| SC4 | Victim is the newest running; it requeues at its arrival position and resumes with prompt + streamed | `test_sc4…`, `test_sc5…` |
+| SC6 | `check` refuses what the pool or budget can never hold | `test_sc6…` |
+| SC7 | Random loads: all finish, pool ends empty, oldest never preempted while a younger runs, admitted = first k waiting, head at stop never eligible | `test_sc7…` (20 seeds), `test_sc8…` (they preempted) |
+| MB1 | `forward_batch` = each sequence's own `forward` up to rounding; single-sequence `forward` unchanged | `tests/contract/test_model_qwen3.py::test_mb1…` |
+| BE1–BE8 | Batch engine: oracle-exact under concurrency and preemption, mid-flight joins, EOS/length, one thread, per-step errors, validation and stop, timing order | `tests/contract/test_batch_engine.py` |
+| B1 | B1-strict CPU through the batch engine and server, staggered and all at once (preempting) | `tests/b1/test_b1_cpu.py[batch-*]` |
+
+## Known limits
+
+A forward that raises fails every request in that step (E5 holds per step). No chunked prefill:
+a prompt longer than the budget is refused at submit. Prefix caching is not supported by the batch
+engine yet (Phase 3 gate runs have it off, B1-batch D4).
