@@ -1,0 +1,13 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index d733784..a707233 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -120,7 +120,7 @@ class Scheduler:
+             else:
+                 seq.cache.reserve(1)
+                 step.decode.append(seq)
+-        budget = self.token_budget
++        budget = self.token_budget - len(step.decode)
+         head = self.waiting[0] if self.waiting else None
+         step.snapshot = {
+             "waiting": [s.arrival for s in self.waiting],
