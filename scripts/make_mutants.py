@@ -64,7 +64,7 @@ for name, edits in MUTANTS.items():
         text = p.read_text()
         assert text.count(a) == 1, (name, a)
         p.write_text(text.replace(a, b))
-    diff = subprocess.run(["git", "diff"], cwd=root, capture_output=True, text=True, check=True).stdout
+    diff = subprocess.run(["git", "diff", "--", "src"], cwd=root, capture_output=True, text=True, check=True).stdout
     target = out / "survivors" if name in SURVIVORS else out
     target.mkdir(exist_ok=True)
     (target / f"{name}.patch").write_text(diff)

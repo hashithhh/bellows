@@ -1,8 +1,8 @@
 diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
-index d733784..fd2b456 100644
+index 5b50247..b4c69a5 100644
 --- a/src/bellows/scheduler.py
 +++ b/src/bellows/scheduler.py
-@@ -146,7 +146,7 @@ class Scheduler:
+@@ -150,7 +150,7 @@ class Scheduler:
                  if n > budget:
                      step.admit_stop = "budget"
                      break

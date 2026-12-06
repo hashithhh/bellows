@@ -1,8 +1,8 @@
 diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
-index d733784..a707233 100644
+index 5b50247..7c5f1f3 100644
 --- a/src/bellows/scheduler.py
 +++ b/src/bellows/scheduler.py
-@@ -120,7 +120,7 @@ class Scheduler:
+@@ -124,7 +124,7 @@ class Scheduler:
              else:
                  seq.cache.reserve(1)
                  step.decode.append(seq)

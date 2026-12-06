@@ -1,8 +1,8 @@
 diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
-index d733784..44b6b70 100644
+index 5b50247..b78357b 100644
 --- a/src/bellows/scheduler.py
 +++ b/src/bellows/scheduler.py
-@@ -178,9 +178,6 @@ class Scheduler:
+@@ -182,9 +182,6 @@ class Scheduler:
  
      def finish(self, seq: Sequence) -> None:
          """seq is done (or failed): free its blocks and forget it."""
