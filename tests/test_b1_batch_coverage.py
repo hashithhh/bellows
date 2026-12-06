@@ -177,6 +177,11 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
                      + ("test_b4_eos_and_length, test_b1_strict_cpu[batch-all]"
                         if m in final.EOS_MUTANTS else "t") + "\n" for m in names)
     log = f"Baseline {'a' * 40}\n{killed}Mutation score: {n}/{n}\n"
+    # A mutant the runner marked INVALID (a timeout) was not tested.
+    timed_out = log.replace(f"KILLED tests/mutants/{names[0]}.patch: t",
+                            f"INVALID tests/mutants/{names[0]}.patch: timeout").replace(
+                                f"{n}/{n}", f"{n - 1}/{n}")
+    assert final.mutant_problems(timed_out, "b" * 40, lambda a, b: True)
     # A truncated score line, or one that disagrees with the run's own lines.
     assert final.mutant_problems(log[:-2], "b" * 40, lambda a, b: True)
     assert final.mutant_problems(log.replace(f"{n}/{n}", f"{n}/{n + 1}"), "b" * 40,

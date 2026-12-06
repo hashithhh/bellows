@@ -77,13 +77,19 @@ def mutant_problems(text, measured_commit, same_code=None):
     text = last_run(text)
     # The score must agree with the run's own lines and with the committed mutant set, so a
     # truncated score line ("26/2") cannot pass.
+    # Every committed mutant needs a completed outcome (KILLED or SURVIVED); an INVALID one (a
+    # timeout, a skipped gate case) was not tested, so the score cannot stand for the set.
     score = mutation_score(text)
-    runs = len(re.findall(r"^Mutant ", text, re.M))
-    kills = len(re.findall(r"^KILLED ", text, re.M))
-    committed = len(list((ROOT / "tests" / "mutants").glob("[0-9]*-*.patch")))
-    if score is None or score != (kills, runs) or runs != committed:
-        problems.append(f"the mutation score {score} does not match the log ({kills} killed of "
-                        f"{runs} run) and the {committed} committed mutants")
+    outcomes = {}
+    for verdict, name in re.findall(r"^(KILLED|SURVIVED) tests/mutants/([^:\s]+)\.patch",
+                                    text, re.M):
+        outcomes.setdefault(name, []).append(verdict)
+    committed = sorted(p.stem for p in (ROOT / "tests" / "mutants").glob("[0-9]*-*.patch"))
+    untested = [m for m in committed if len(outcomes.get(m, [])) != 1]
+    kills = sum(v == ["KILLED"] for v in outcomes.values())
+    if untested or set(outcomes) != set(committed) or score != (kills, len(committed)):
+        problems.append(f"the mutants log has no single completed outcome for {untested[:5]}, or "
+                        f"its score {score} disagrees with {kills} killed of {len(committed)}")
     baseline = BASELINE.findall(text)
     if not baseline:
         problems.append("the mutants log names no baseline commit")
