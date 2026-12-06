@@ -91,3 +91,69 @@ def test_unmatched_or_short_stream_fails(cohort, small):
     failures = b5.analyze(trace, reqs)["failures"]
     assert any("0 arrivals match" in f for f in failures)
     assert any("client read" in f for f in failures)
+
+
+def test_vocab_size_is_the_pinned_models():
+    from scripts.b1_gpu import VOCAB_SIZE
+
+    assert b5.VOCAB_SIZE == VOCAB_SIZE
+
+
+def cohort_record(c, exercised):
+    return {"cohort": c, "warmup": c < b5.WARMUP, "requests": [],
+            "analysis": {"preemption_exercised": exercised, "prompt_ids_ok": True,
+                         "failures": [], "max_wait_ms": 1.0, "preemptions": int(exercised),
+                         "longest": None}}
+
+
+def passing(_):
+    return {"pass": True}
+
+
+def test_campaign_needs_every_cohort_to_preempt():
+    n = b5.WARMUP + b5.N
+    good = {"cohorts": [cohort_record(c, True) for c in range(n)]}
+    assert b5.judge_campaign(good, passing)["verdict"] == "BOUNDED ON THIS WORKLOAD"
+    # The last cohort missed preemption (the party wrote it, then stopped): never "bounded".
+    last = {"cohorts": [cohort_record(c, c < n - 1) for c in range(n)],
+            "stopped": f"cohort {n - 1} exercised no preemption (§3)"}
+    assert b5.judge_campaign(last, passing)["verdict"] == "INVALID"
+    early = {"cohorts": [cohort_record(0, True), cohort_record(1, False)]}
+    assert b5.judge_campaign(early, passing)["verdict"] == "INVALID"
+
+
+def test_client_holds_the_stream_to_the_server_contract():
+    """A 200 with the wrong content type and a malformed final event is not a valid request, and
+    a request without a final event is a broken chain, not a prompt-id mismatch."""
+    import asyncio
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from scripts import b1_run_support as support
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b'data: ' + json.dumps({"done": False, "error": "x"}).encode()
+                             + b"\n\n")
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        rec = asyncio.run(b5.one_request(url, 0, 0, support.load_harness()))
+        assert not rec["valid"] and rec["problem"] and rec["prompt_ids_ok"] is None
+        records = asyncio.run(b5.cohort(url, support.load_harness()))
+        assert len(records) == b5.CLIENTS  # each client stopped after its invalid first request
+    finally:
+        server.shutdown()
+        server.server_close()

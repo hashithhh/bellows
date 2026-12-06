@@ -19,6 +19,7 @@ Policy (bench/prereg/B5.md §2; ADR-013; constants proposed as ADR-019):
 from __future__ import annotations
 
 import bisect
+import time
 from dataclasses import dataclass, field
 
 from bellows.kv.block_table import PagedKVCache
@@ -58,6 +59,8 @@ class Step:
     snapshot: dict = field(default_factory=dict)
     at_stop: dict = field(default_factory=dict)
     released: dict = field(default_factory=dict)   # victim arrival -> blocks it freed
+    # victim arrival -> perf_counter_ns when it was preempted: B5 §4's waiting interval starts here
+    preempted_ns: dict = field(default_factory=dict)
 
     @property
     def batch(self) -> list[Sequence]:
@@ -111,6 +114,7 @@ class Scheduler:
                 if victim is self.running[0]:
                     # Unreachable while check() holds: the oldest alone always fits.
                     raise RuntimeError("the oldest sequence does not fit the pool alone")
+                step.preempted_ns[victim.arrival] = time.perf_counter_ns()
                 step.released[victim.arrival] = self._preempt(victim)
                 step.preempted.append(victim)
                 if victim is seq:

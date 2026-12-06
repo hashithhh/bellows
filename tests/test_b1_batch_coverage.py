@@ -25,9 +25,11 @@ def run_trace(model, cases, blocks, max_batch):
         reqs = [eng.submit(p, 32, ignore_eos=True) for p, _ in cases for _ in range(2)]
         sent = []
         for r in reqs:
-            while not isinstance(done := r.events.get(timeout=60), engine_mod.Done):
-                pass
-            sent.append({"prompt_ids": list(r.prompt_ids), "t_submit": done.t_submit})
+            tokens = []
+            while not isinstance(event := r.events.get(timeout=60), engine_mod.Done):
+                tokens.append(event.token_id)
+            sent.append({"prompt_ids": list(r.prompt_ids), "t_submit": event.t_submit,
+                         "tokens": tokens})
     finally:
         eng.stop()
     return eng.trace, sent
@@ -49,7 +51,7 @@ def test_pressure_trace_meets_g2_except_full_batch(pressure):
     r = c["requirements"]
     assert r["at_least_one_preemption"] and r["every_preemption_resumed_exactly"]
     assert r["every_victim_finished"] and r["every_request_finished"]
-    assert r["arrivals_follow_send_order"]
+    assert r["streams_match_trace_in_send_order"]
     # 20 blocks of 4 never hold 16 sequences: the 16-row requirement is missed, so G2 is invalid.
     assert not r["forward_with_16"] and not c["ok"]
 
@@ -73,6 +75,13 @@ def test_tampered_resume_is_caught(pressure):
     assert not exact(bad, sent)
     # A dropped resume forward.
     assert not exact([e for e in trace if not resumed(e)], sent)
+    # A resume forward whose step streamed nothing for it (its token record dropped).
+    bad = copy.deepcopy(trace)
+    e = next(e for e in bad if resumed(e))
+    a = next(row[0] for row in e["rows"] if row[1] == "resume")
+    out = next(t for t in bad if t["ev"] == "tokens" and t["step"] == e["step"])
+    out["out"] = [x for x in out["out"] if x[0] != a]
+    assert not exact(bad, sent)
     # A preemption record whose tokens differ from what was streamed.
     bad = copy.deepcopy(trace)
     p = next(e for e in bad if e["ev"] == "preempt")
@@ -82,14 +91,17 @@ def test_tampered_resume_is_caught(pressure):
 
 def test_send_order_is_checked(pressure):
     trace, sent = pressure
-    ok = cov.check(trace, sent, "G2")["requirements"]["arrivals_follow_send_order"]
+    ok = cov.check(trace, sent, "G2")["requirements"]["streams_match_trace_in_send_order"]
     swapped = [sent[1], sent[0]] + sent[2:]
     if sent[0]["prompt_ids"] == sent[1]["prompt_ids"]:
         swapped = [sent[2]] + sent[1:2] + [sent[0]] + sent[3:]
     assert ok and not cov.check(trace, swapped, "G2")["requirements"][
-        "arrivals_follow_send_order"]
+        "streams_match_trace_in_send_order"]
+    misread = [dict(sent[0], tokens=sent[0]["tokens"][:-1])] + sent[1:]
+    assert not cov.check(trace, misread, "G2")["requirements"][
+        "streams_match_trace_in_send_order"]
     unmatched = [dict(sent[0], t_submit=None)] + sent[1:]
-    assert not cov.check(trace, unmatched, "G2")["requirements"]["arrivals_follow_send_order"]
+    assert not cov.check(trace, unmatched, "G2")["requirements"]["streams_match_trace_in_send_order"]
 
 
 def test_roomy_trace_has_no_preemption_and_g1_counts(lively, lively_cases):
@@ -114,3 +126,20 @@ def test_verdict_table():
     # Validity first, with every reason kept.
     v = cov.verdict({"verdict": "invalid", "invalid": ["d7"], "failures": ["x"]}, missed)
     assert v["verdict"] == "INVALID" and len(v["reasons"]) == 3
+
+
+def test_final_verdict_needs_validity_rules_and_mutation_score():
+    from scripts import b1_batch_verdict as final
+
+    b1 = {"batch_verdict": {"verdict": "PASS", "reasons": []}, "coverage": {"run": "G2"},
+          "batch": {"rules_sha": "a", "rules_sha_at_end": "a"}}
+    ok = {"invalid_reasons": []}
+    assert final.combine(b1, ok, (27, 27))["verdict"] == "PASS"
+    assert final.combine(b1, {"invalid_reasons": ["power"]}, (27, 27))["verdict"] == "INVALID"
+    assert final.combine(b1, ok, None)["verdict"] == "INVALID"
+    moved = dict(b1, batch={"rules_sha": "a", "rules_sha_at_end": "b"})
+    assert final.combine(moved, ok, (27, 27))["verdict"] == "INVALID"
+    failed = dict(b1, batch_verdict={"verdict": "FAIL", "reasons": ["fail: x"]})
+    v = final.combine(failed, {"invalid_reasons": ["power"]}, (27, 27))
+    assert v["verdict"] == "INVALID" and "fail: x" in v["reasons"]
+    assert final.mutation_score("x\nMutation score: 3/4\nMutation score: 26/27\n") == (26, 27)

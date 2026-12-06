@@ -166,3 +166,23 @@ def test_b1_strict_cpu(model, oracle_model, prompts, lively_cases, eos, cache):
         for (prompt, _), warm in zip(lively_cases, hits[1::2]):
             assert warm == (len(prompt) - 1) // 4
     json.dumps(result)
+
+
+@pytest.mark.parametrize("sending", ["staggered", "all"])
+def test_batch_eos_on_the_last_allowed_token_through_the_server(model, lively_cases, eos,
+                                                                sending):
+    """B1-batch §6 EOS fallback, at the length boundary: through /generate and the batch engine,
+    a stream whose first EOS is its last allowed token stops with reason `eos`, not `length`;
+    one token shorter, it stops with `length` before reaching EOS."""
+    eos_prompt, eos_id = eos
+    prompt, out = next((p, o) for p, o in lively_cases if f"cpu-{len(p)}" == eos_prompt)
+    k = out.index(eos_id)
+    text = CODEC.decode(prompt)
+    with serving(engine_flavour("batch-all"), server_mod, model, CODEC, max_len=128,
+                 eos_ids={eos_id}, **engine_kwargs("batch-staggered", model)) as (base, _):
+        got = harness.capture_concurrent(base, [(text, k + 1, False), (text, k, False)], sending,
+                                         vocab_size=TINY_CONFIG["vocab_size"], timeout=5,
+                                         deadline=10)
+    (at_limit, final_at), (short, final_short) = got
+    assert at_limit == out[:k + 1] and final_at["reason"] == "eos"
+    assert short == out[:k] and final_short["reason"] == "length"

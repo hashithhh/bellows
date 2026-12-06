@@ -231,12 +231,16 @@ def test_capture_batch_send_rules(sending, capture):
             time.sleep(0.3)
             assert gated.arrived == list(range(min(k + 2, n)))
     else:
-        assert gated.arrived == list(range(n)), "requests reached the server out of send order"
+        # G2: every request is sent before any response has started (each first token is held).
+        # Arrival order at this threaded test server is not deterministic; the engine's own
+        # arrival order is checked on its trace (b1_batch_coverage).
+        assert sorted(gated.arrived) == list(range(n)), "G2 waited on a response before sending"
         for e in gated.release:
             e.set()
     t.join(20)
     records = out["records"]
     if capture is harness_capture:
+        assert all(not isinstance(r, harness.Malformed) for r in records), records
         assert [r[0] for r in records] == [E_TOKENS] * n
     else:
         assert [r["status"] for r in records] == [200] * n
@@ -245,3 +249,32 @@ def test_capture_batch_send_rules(sending, capture):
         assert [gpu.parse_capture(r, V) for r in records] == [E_TOKENS] * n
     gated.server.shutdown()
     gated.server.server_close()
+
+
+@pytest.mark.parametrize("chunks,released_at", [
+    # A comment that mentions token_id is not a token event.
+    ([b': "token_id"\n\n', b'data: {"token_id": 1, "text": ""}\n', b"\n"], 2),
+    # CRLF framing, split inside the line ending.
+    ([b'data: {"token_id": 1, "text": ""}\r', b"\n\r", b"\n"], 2),
+    # The blank line closing the event arrives on its own.
+    ([b'data: {"token_id": 1, "text": ""}\n', b"\n"], 1),
+])
+def test_first_token_watch_releases_on_a_complete_token_event(chunks, released_at):
+    watch = harness.FirstTokenWatch(V)
+    seen = [watch.feed(c) for c in chunks]
+    assert seen.index(True) == released_at
+
+
+def test_non_finite_judge_steps_survive_the_json_handoff():
+    """A NaN or infinite logit must reach the parent's verdict, not break the strict JSON file."""
+    from scripts import b1_run_support as support
+
+    nan, inf = float("nan"), float("inf")
+    steps = [harness.Step(1, nan, (1, 2), (nan, -inf), False), harness.Step(2, 0.5, (2,), (0.5,),
+                                                                            True)]
+    text = support.encode_json({"scores": [{"prompt_ids": [0], "continuation": [1, 2],
+                                            "steps": gpu.steps_json(steps)}]})
+    scores = json.loads(text)["scores"]
+    back = gpu.stored_judge(scores)([0], [1, 2])
+    assert [s.finite for s in back] == [False, True] and back[1].token_logit == 0.5
+    assert back[0].top_logits[1] == -inf and back[0].token_logit != back[0].token_logit

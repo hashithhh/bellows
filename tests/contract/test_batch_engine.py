@@ -222,17 +222,25 @@ def test_b8_timing_order(lively, lively_cases):
         eng.stop()
 
 
-def test_b9_caller_cannot_change_a_queued_prompt(lively, lively_cases):
-    """submit hands the worker its own copy: editing the returned request changes nothing."""
+def test_b9_caller_cannot_change_a_queued_request(lively, lively_cases, monkeypatch):
+    """submit hands the worker its own copy of everything it validated: editing the returned
+    request while it waits in the inbox changes nothing."""
     (prompt, out) = lively_cases[0]
     eng = make(lively, 64)
+    gate = threading.Event()
+    real_take = eng._take
+    monkeypatch.setattr(eng, "_take", lambda item: gate.wait(TIMEOUT) and real_take(item))
     try:
-        req = eng.submit(prompt, STEPS, ignore_eos=True)
+        req = eng.submit(prompt, 3, ignore_eos=True)
         req.prompt_ids.extend([1] * 500)
         req.prompt_ids[0] = 2
+        req.max_new_tokens = STEPS
+        req.ignore_eos = False
+        gate.set()
         tokens, done = drain(req)
-        assert done.reason == "length" and tokens == out
+        assert done.reason == "length" and tokens == out[:3]
     finally:
+        gate.set()
         eng.stop()
 
 
@@ -258,12 +266,18 @@ def test_b10_wrong_logits_shape_fails_the_step(lively, lively_cases, monkeypatch
         eng.stop()
 
 
+def boom(*_):
+    raise RuntimeError("scheduler bug")
+
+
 @pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-def test_b11_dead_worker_answers_everyone_and_closes(lively, lively_cases, monkeypatch):
+@pytest.mark.parametrize("where", ["schedule", "add"])
+def test_b11_dead_worker_answers_everyone_and_closes(lively, lively_cases, monkeypatch, where):
+    """Wherever the worker dies, even with a request off the inbox but not yet in the scheduler
+    ("add"), every accepted request gets a Done and admission closes."""
     eng = make(lively, 64)
     try:
-        monkeypatch.setattr(eng.scheduler, "schedule",
-                            lambda: (_ for _ in ()).throw(RuntimeError("scheduler bug")))
+        monkeypatch.setattr(eng.scheduler, where, boom)
         reqs = [eng.submit(p, 4, ignore_eos=True) for p, _ in lively_cases[:3]]
         for r in reqs:
             _, done = drain(r)
@@ -277,30 +291,49 @@ def test_b11_dead_worker_answers_everyone_and_closes(lively, lively_cases, monke
 
 
 def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases):
-    """A producer that refills the inbox as fast as the worker drains it: the worker still runs a
-    step after taking what was queued when its turn began."""
+    """While a sequence runs, a producer refills the inbox as fast as the worker drains it. The
+    worker must still run the next step after taking only what was queued when its turn began:
+    with an unbounded drain it would take all 200 refills before the running sequence moves."""
     eng = make(lively, 64, max_batch=1)
     prompt = lively_cases[0][0]
-    extra = {"left": 200}
-    inbox = eng._inbox
-    real_get = inbox.get_nowait
-
-    def refilling():
-        item = real_get()
-        if item is not batch_mod._STOP and extra["left"] > 0:
-            extra["left"] -= 1
-            request = batch_mod.BatchRequest(10_000 + extra["left"], list(prompt), 1, True,
-                                             time.perf_counter())
-            inbox.put((request, tuple(prompt)))
-        return item
-
-    inbox.get_nowait = refilling
     try:
-        first = eng.submit(prompt, 2, ignore_eos=True)
-        drain(first)
-        arrivals = [e for e in eng.trace if e["ev"] == "arrive"]
-        first_forward = next(i for i, e in enumerate(eng.trace) if e["ev"] == "forward")
-        before = sum(1 for e in eng.trace[:first_forward] if e["ev"] == "arrive")
-        assert before < 10 and len(arrivals) >= before
+        first = eng.submit(prompt, STEPS, ignore_eos=True)
+        assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)  # running now
+        extra = {"left": 200}
+        inbox = eng._inbox
+        real_get = inbox.get_nowait
+
+        def refilling():
+            item = real_get()
+            if item is not batch_mod._STOP and extra["left"] > 0:
+                extra["left"] -= 1
+                request = batch_mod.BatchRequest(10_000 + extra["left"], list(prompt), 1, True,
+                                                 time.perf_counter())
+                inbox.put((request, tuple(prompt), 1, True))
+            return item
+
+        inbox.get_nowait = refilling
+        eng.submit(prompt, 1, ignore_eos=True)       # sets the refills going
+        assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)
+        assert extra["left"] > 150, "the worker drained the busy inbox before stepping"
+    finally:
+        eng.stop()
+
+
+def test_b13_trace_times_mark_preemption_and_forward_call(lively, lively_cases):
+    """B5 §4: a preemption's t_ns is when schedule() preempted it, before that step's forward;
+    every forward's t_ns is taken just before the forward call, after its decision record."""
+    eng = make(lively, 8, max_batch=16)
+    try:
+        for r in [eng.submit(p, STEPS, ignore_eos=True) for p, _ in lively_cases]:
+            drain(r)
+        trace = eng.trace
+        assert any(e["ev"] == "preempt" for e in trace)
+        forward_t = {e["step"]: e["t_ns"] for e in trace if e["ev"] == "forward"}
+        decisions = [e for e in trace if e["ev"] == "decision"]
+        for e in trace:
+            if e["ev"] == "preempt":
+                assert e["t_ns"] <= forward_t[e["step"]]
+        assert all(d["t_ns"] <= f for d, f in zip(decisions, forward_t.values()))
     finally:
         eng.stop()

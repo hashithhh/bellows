@@ -5,8 +5,10 @@ one D7 party (bf16, backend `mem_efficient`) that loads the model once, serves i
 batch engine (256 × 16-token blocks, max batch 16, prefill budget 2,048, prefix caching off) on a
 loopback HTTP server, and drives 12 closed-loop clients from the same process, so client and
 engine share one `perf_counter_ns` clock. After the cohorts, fresh fp32 R and O parties judge every
-distinct stream (B5.md §1 stream check). `b5.json` holds the verdict; `details.json` every
-request, the engine trace and the per-cohort analysis.
+distinct stream (B5.md §1 stream check). `b5.json` holds the verdict; `b5-details.json` every
+request, the engine trace and the per-cohort analysis. Before the GPU is used, the §1
+preconditions are checked: `--g1` and `--g2` name the bf16 B1-batch result directories, whose
+`verdict.json` (scripts/b1_batch_verdict.py) must say PASS at this engine commit.
 """
 
 import argparse
@@ -18,6 +20,7 @@ import sys
 import time
 
 BLOCK_SIZE, BLOCKS, MAX_CONTEXT, MAX_BATCH, TOKEN_BUDGET = 16, 256, 2048, 16, 2048
+VOCAB_SIZE = 151936
 CLIENTS, REQUESTS_PER_CLIENT = 12, 4
 EVEN = (" hello" * 256, (23811,) * 256, 256)   # text, pinned ids, max_new_tokens
 ODD = (" hello" * 512, (23811,) * 512, 64)
@@ -33,41 +36,52 @@ def workload(client):
 # --- client -------------------------------------------------------------------------------------
 
 
-async def one_request(base_url, client, k):
-    """One request; returns its record. Never raises: every failure is kept as evidence."""
+async def one_request(base_url, client, k, harness):
+    """One request; returns its record. Never raises: every failure is kept as evidence. The
+    stream is held to the server contract exactly as B1 holds it (`harness.parse_record`)."""
     import httpx
-
-    from bench.load import events
 
     text, ids, n = workload(client)
     rec = {"client": client, "k": k, "max_new_tokens": n, "tokens": [], "final": None,
            "problem": None, "t_send_ns": time.perf_counter_ns(), "t_eof_ns": None}
+    wire = {"status": None, "content_type": None, "body": b"", "problem": None}
     try:
         async with asyncio.timeout(DEADLINE_S):
             async with httpx.AsyncClient(base_url=base_url, timeout=DEADLINE_S) as http:
                 payload = {"prompt": text, "max_new_tokens": n, "ignore_eos": True}
                 async with http.stream("POST", "/generate", json=payload) as response:
-                    if response.status_code != 200:
-                        raise RuntimeError(f"HTTP {response.status_code}")
-                    async for event, _ in events(response):
-                        if "done" in event:
-                            rec["final"] = event
-                        else:
-                            rec["tokens"].append(event["token_id"])
+                    wire["status"] = response.status_code
+                    wire["content_type"] = response.headers.get("content-type")
+                    async for chunk in response.aiter_raw():
+                        wire["body"] += chunk
+                        if len(wire["body"]) > harness.MAX_BODY_BYTES:
+                            wire["problem"] = "the response passed the harness's limit"
+                            break
     except Exception as error:  # noqa: BLE001
-        rec["problem"] = f"{type(error).__name__}: {error}"
+        wire["problem"] = f"{type(error).__name__}: {error}"
     rec["t_eof_ns"] = time.perf_counter_ns()
+    try:
+        rec["tokens"], rec["final"] = harness.parse_record(wire, VOCAB_SIZE, n)
+    except harness.Malformed as error:
+        rec["problem"] = str(error)
     final = rec["final"] or {}
     rec["valid"] = (rec["problem"] is None and len(rec["tokens"]) == n
-                    and final.get("reason") == "length" and final.get("num_tokens") == n
+                    and final.get("reason") == "length" and final.get("error") is None
                     and rec["t_eof_ns"] - rec["t_send_ns"] <= DEADLINE_S * 1e9)
-    rec["prompt_ids_ok"] = final.get("prompt_token_ids") == list(ids)
+    # Only a final event can return the prompt ids: a missing one is a broken chain (§5, FAIL),
+    # not a tokenisation mismatch (§4, INVALID).
+    rec["prompt_ids_ok"] = None if rec["final"] is None else final["prompt_token_ids"] == list(ids)
     return rec
 
 
-async def cohort(base_url):
+async def cohort(base_url, harness):
     async def client(c):
-        return [await one_request(base_url, c, k) for k in range(REQUESTS_PER_CLIENT)]
+        records = []
+        for k in range(REQUESTS_PER_CLIENT):
+            records.append(await one_request(base_url, c, k, harness))
+            if not records[-1]["valid"]:
+                break  # §3: a client sends its next request only after a valid EOF
+        return records
 
     per_client = await asyncio.gather(*(client(c) for c in range(CLIENTS)))
     return [r for rs in per_client for r in rs]
@@ -124,6 +138,9 @@ def analyze(trace, requests):
         failures.append(f"{len(requests)} client records")
     if len(arrive) != len(requests) or set(finish) != set(arrive):
         failures.append(f"{len(requests)} sends, {len(arrive)} submits, {len(finish)} Done")
+    from scripts.b1_batch_coverage import emitted_tokens
+
+    emitted = emitted_tokens(trace)
     by_t = {}
     for a, e in arrive.items():
         by_t.setdefault(e["t_submit"], []).append(a)
@@ -139,9 +156,9 @@ def analyze(trace, requests):
         r["arrival"] = a
         if not r["t_send_ns"] <= arrive[a]["t_submit_ns"] <= r["t_eof_ns"]:
             failures.append(f"request {r['client']}.{r['k']}: submit outside its send..EOF")
-        if a in finish and finish[a]["tokens"] != len(r["tokens"]):
-            failures.append(f"request {r['client']}.{r['k']}: Done after {finish[a]['tokens']} "
-                            f"tokens, client read {len(r['tokens'])}")
+        if emitted.get(a, []) != r["tokens"]:
+            failures.append(f"request {r['client']}.{r['k']}: the client read other tokens than "
+                            "the trace streamed")
     if matched != set(arrive):
         failures.append(f"{len(set(arrive) - matched)} arrivals match no client stream")
     bad = [(r["client"], r["k"], r["problem"]) for r in requests if not r["valid"]]
@@ -149,7 +166,7 @@ def analyze(trace, requests):
     all_intervals = [x for xs in intervals.values() for x in xs]
     return {
         "failures": failures,
-        "prompt_ids_ok": all(r["prompt_ids_ok"] for r in requests),
+        "prompt_ids_ok": all(r["prompt_ids_ok"] is not False for r in requests),
         "preemptions": len(preempts),
         "preemption_exercised": bool(preempts) and not resumes
         and {e["arrival"] for e in preempts} <= set(finish),
@@ -172,8 +189,10 @@ def party_entry(arguments):
     from bellows.batch_engine import BatchEngine
     from bellows.kv.allocator import KVPool
     from bellows.model import qwen3
+    from scripts import b1_run_support as support
     from scripts.b1_gpu import EOS_IDS, Codec
 
+    harness = support.load_harness()
     config = json.loads(Path(arguments[0]).read_text())
     codec = Codec(config["model_dir"])
     for text, ids, _ in (EVEN, ODD):
@@ -185,7 +204,7 @@ def party_entry(arguments):
                          max_batch=MAX_BATCH, token_budget=TOKEN_BUDGET, trace=True)
     engine.start()
     url, server, thread, sock = serve(engine, codec)
-    cohorts = []
+    cohorts, stopped = [], None
     try:
         gc.collect()
         gc.freeze()
@@ -193,7 +212,7 @@ def party_entry(arguments):
             if engine.scheduler.has_work() or pool.allocator.num_free != BLOCKS:
                 raise RuntimeError(f"cohort {c} would not start empty (§3)")
             start = len(engine.trace)
-            requests = asyncio.run(cohort(url))
+            requests = asyncio.run(cohort(url, harness))
             time.sleep(0.2)  # the last finish record lands before Done reaches the client
             trace = engine.trace[start:]
             result = analyze(trace, requests)
@@ -207,13 +226,14 @@ def party_entry(arguments):
                     "preemptions": result["preemptions"],
                 }}) + "\n")
             if not result["preemption_exercised"]:
+                stopped = f"cohort {c} exercised no preemption (§3)"
                 break  # §3: the policy went untested; stop the campaign
     finally:
         server.should_exit = True
         thread.join(30)
         sock.close()
         engine.stop()
-        Path(config["details"]).write_text(json.dumps({"cohorts": cohorts}))
+        Path(config["details"]).write_text(json.dumps({"cohorts": cohorts, "stopped": stopped}))
 
 
 # --- parties: stream check (§1) -----------------------------------------------------------------
@@ -259,6 +279,8 @@ def stream_check(run_dir, work, model_dir, cohorts):
     distinct = {}
     for c in cohorts:
         for r in c["requests"]:
+            if not r["valid"]:
+                continue  # an invalid stream already fails §5; only whole streams are judged
             ids = list(workload(r["client"])[1])
             distinct.setdefault((tuple(ids), tuple(r["tokens"])), None)
     cases = [{"prompt_ids": list(i), "tokens": list(t)} for i, t in distinct]
@@ -304,47 +326,103 @@ def stream_check(run_dir, work, model_dir, cohorts):
 # --- driver -------------------------------------------------------------------------------------
 
 
+def precondition_problems(root, model_dir, g1, g2):
+    """B5 §1: both bf16 B1-batch runs PASS (their final verdict.json) at this engine commit and the
+    matching settings, and the model is the pinned one. Checked before the GPU is used."""
+    import subprocess
+
+    from scripts import b1_run_support as support
+    from scripts.b1_gpu import BATCH_MAX, BATCH_TOKEN_BUDGET, input_problems
+
+    problems = [f"model: {p}" for p in input_problems(model_dir)]
+    head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], check=True,
+                          capture_output=True, text=True).stdout.strip()
+    for name, run_dir, sending in (("G1", g1, "staggered"), ("G2", g2, "all")):
+        try:
+            verdict = support.read_json(run_dir / "verdict.json")
+            b1 = support.read_json(run_dir / "b1.json")
+            summary = support.read_json(run_dir / "summary.json")
+        except (OSError, ValueError) as error:
+            problems.append(f"{name}: no readable result in {run_dir}: {error}")
+            continue
+        want = {"verdict": ("PASS", verdict.get("verdict")),
+                "run": (name, verdict.get("coverage_run")),
+                "tier": ("bf16", b1.get("tier")),
+                "backend": ("mem_efficient", b1.get("e_backend")),
+                "sending": (sending, (b1.get("batch") or {}).get("sending")),
+                "max batch": (BATCH_MAX, (b1.get("batch") or {}).get("max_batch")),
+                "budget": (BATCH_TOKEN_BUDGET, (b1.get("batch") or {}).get("token_budget")),
+                "block size": (BLOCK_SIZE, (b1.get("kv_cache") or {}).get("block_size")),
+                "prefix cache": (False, (b1.get("kv_cache") or {}).get("prefix_cache")),
+                "engine commit": (head, summary.get("git_sha")),
+                "clean tree": (False, summary.get("git_dirty"))}
+        problems += [f"{name}: {k} is {got!r}, needs {need!r}"
+                     for k, (need, got) in want.items() if got != need]
+    return problems
+
+
 def run(args):
     from scripts import b1_run_support as support
 
+    root = Path(__file__).resolve().parents[1]
+    preconditions = precondition_problems(root, args.model_dir, args.g1, args.g2)
+    if preconditions:
+        raise ValueError(f"B5 §1 preconditions not met: {preconditions}")
     samples = Path(os.environ["BELLOWS_SAMPLES"])  # set by scripts/measurement.py
     run_dir = samples.parent
     work = run_dir / "work"
     work.mkdir()
     config = work / "b5.json"
-    details = run_dir / "details.json"
+    # Not details.json: measurement.py copies that file into summary.json, and traces are large.
+    details = run_dir / "b5-details.json"
     config.write_text(json.dumps({"model_dir": str(args.model_dir), "samples": str(samples),
                                   "details": str(details)}))
-    root = Path(__file__).resolve().parents[1]
     evidence = run_dir / "parties" / "B5"
     process = support.launch_party(root, "bench.b5:party_entry", [str(config)], evidence=evidence,
                                    backend="mem_efficient", dtype="bf16", cuda_visible_devices="0")
     support.finish_party(process, evidence, backend="mem_efficient", dtype="bf16")
-    cohorts = json.loads(details.read_text())["cohorts"]
-    measured = [c for c in cohorts if not c["warmup"]]
-    problems = []
-    if len(cohorts) != WARMUP + N:
-        problems.append(f"campaign stopped after cohort {len(cohorts) - 1}: no exercised "
-                        "preemption (§3)")
-    if not all(c["analysis"]["prompt_ids_ok"] for c in cohorts):
-        problems.append("returned prompt_token_ids differ from the pinned ids (§4): invalid")
-    failures = [f for c in measured for f in c["analysis"]["failures"]]
-    check = stream_check(run_dir, work, args.model_dir, cohorts)
-    verdict = ("INVALID" if problems else "FAIL" if failures or not check["pass"]
-               else "BOUNDED ON THIS WORKLOAD")
-    result = {"verdict": verdict, "problems": problems, "failures": failures[:50],
-              "stream_check": check,
-              "cohort_max_wait_ms": [c["analysis"]["max_wait_ms"] for c in measured],
-              "preemptions": [c["analysis"]["preemptions"] for c in cohorts],
-              "longest": [c["analysis"]["longest"] for c in measured]}
+    record = json.loads(details.read_text())
+    result = judge_campaign(record, lambda cohorts: stream_check(run_dir, work, args.model_dir,
+                                                                 cohorts))
+    result["preconditions"] = {"g1": str(args.g1), "g2": str(args.g2), "met": True}
     support.write_json(run_dir / "b5.json", result)
     print(json.dumps({k: result[k] for k in ("verdict", "problems", "cohort_max_wait_ms",
                                              "preemptions")}, indent=1))
 
 
+def judge_campaign(record, check_streams):
+    """B5 §3–§5 over the party's record: validity first, then failures, then the stream check.
+    `check_streams(cohorts)` judges every valid distinct stream (§1)."""
+    cohorts, stopped = record["cohorts"], record.get("stopped")
+    measured = [c for c in cohorts if not c["warmup"]]
+    problems = []
+    if stopped:
+        problems.append(f"campaign stopped: {stopped}")
+    if len(cohorts) != WARMUP + N:
+        problems.append(f"{len(cohorts)} cohorts, registered {WARMUP + N}")
+    unexercised = [c["cohort"] for c in cohorts if not c["analysis"]["preemption_exercised"]]
+    if unexercised:
+        problems.append(f"cohorts {unexercised} exercised no preemption (§3)")
+    if not all(c["analysis"]["prompt_ids_ok"] for c in cohorts):
+        problems.append("returned prompt_token_ids differ from the pinned ids (§4)")
+    failures = [f for c in measured for f in c["analysis"]["failures"]]
+    check = check_streams(cohorts)
+    verdict = ("INVALID" if problems else "FAIL" if failures or not check["pass"]
+               else "BOUNDED ON THIS WORKLOAD")
+    return {"verdict": verdict, "problems": problems, "failures": failures[:50],
+            "stream_check": check,
+            "cohort_max_wait_ms": [c["analysis"]["max_wait_ms"] for c in measured],
+            "preemptions": [c["analysis"]["preemptions"] for c in cohorts],
+            "longest": [c["analysis"]["longest"] for c in measured]}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, required=True)
+    parser.add_argument("--g1", type=Path, required=True,
+                        help="result directory of the bf16 B1-batch G1 run (B5 §1)")
+    parser.add_argument("--g2", type=Path, required=True,
+                        help="result directory of the bf16 B1-batch G2 run (B5 §1)")
     run(parser.parse_args(argv))
     return 0
 
