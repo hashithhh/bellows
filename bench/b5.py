@@ -40,30 +40,38 @@ def workload(client):
 # --- client -------------------------------------------------------------------------------------
 
 
-async def one_request(base_url, client, k, harness):
+async def one_request(base_url, client, k, harness, http=None):
     """One request; returns its record. Never raises: every failure is kept as evidence. The
-    stream is held to the server contract exactly as B1 holds it (`harness.parse_record`)."""
+    stream is held to the server contract exactly as B1 holds it (`harness.parse_record`).
+    The 180 s of §4 runs from send to EOF: client setup happens before the send time is taken
+    (`http` is the cohort's shared client), and EOF is taken before the response is closed."""
     import httpx
 
+    if http is None:
+        async with httpx.AsyncClient(base_url=base_url, timeout=DEADLINE_S) as own:
+            return await one_request(base_url, client, k, harness, own)
     text, ids, n = workload(client)
+    payload = {"prompt": text, "max_new_tokens": n, "ignore_eos": True}
     rec = {"client": client, "k": k, "max_new_tokens": n, "tokens": [], "final": None,
-           "problem": None, "t_send_ns": time.perf_counter_ns(), "t_eof_ns": None}
+           "problem": None, "t_send_ns": None, "t_eof_ns": None}
     wire = {"status": None, "content_type": None, "body": b"", "problem": None}
+    loop = asyncio.get_running_loop()
+    rec["t_send_ns"] = time.perf_counter_ns()
     try:
-        async with asyncio.timeout(DEADLINE_S):
-            async with httpx.AsyncClient(base_url=base_url, timeout=DEADLINE_S) as http:
-                payload = {"prompt": text, "max_new_tokens": n, "ignore_eos": True}
-                async with http.stream("POST", "/generate", json=payload) as response:
-                    wire["status"] = response.status_code
-                    wire["content_type"] = response.headers.get("content-type")
-                    async for chunk in response.aiter_raw():
-                        wire["body"] += chunk
-                        if len(wire["body"]) > harness.MAX_BODY_BYTES:
-                            wire["problem"] = "the response passed the harness's limit"
-                            break
+        async with asyncio.timeout_at(loop.time() + DEADLINE_S):
+            async with http.stream("POST", "/generate", json=payload) as response:
+                wire["status"] = response.status_code
+                wire["content_type"] = response.headers.get("content-type")
+                async for chunk in response.aiter_raw():
+                    wire["body"] += chunk
+                    if len(wire["body"]) > harness.MAX_BODY_BYTES:
+                        wire["problem"] = "the response passed the harness's limit"
+                        break
+                rec["t_eof_ns"] = time.perf_counter_ns()
     except Exception as error:  # noqa: BLE001
         wire["problem"] = f"{type(error).__name__}: {error}"
-    rec["t_eof_ns"] = time.perf_counter_ns()
+    if rec["t_eof_ns"] is None:
+        rec["t_eof_ns"] = time.perf_counter_ns()
     try:
         rec["tokens"], rec["final"] = harness.parse_record(wire, VOCAB_SIZE, n)
     except harness.Malformed as error:
@@ -79,12 +87,15 @@ async def one_request(base_url, client, k, harness):
 
 
 async def cohort(base_url, harness):
+    import httpx
+
     async def client(c):
         records = []
-        for k in range(REQUESTS_PER_CLIENT):
-            records.append(await one_request(base_url, c, k, harness))
-            if not records[-1]["valid"] or records[-1]["prompt_ids_ok"] is not True:
-                break  # §3: a client sends its next request only after a valid EOF
+        async with httpx.AsyncClient(base_url=base_url, timeout=DEADLINE_S) as http:
+            for k in range(REQUESTS_PER_CLIENT):
+                records.append(await one_request(base_url, c, k, harness, http))
+                if not records[-1]["valid"] or records[-1]["prompt_ids_ok"] is not True:
+                    break  # §3: a client sends its next request only after a valid EOF
         return records
 
     per_client = await asyncio.gather(*(client(c) for c in range(CLIENTS)))
