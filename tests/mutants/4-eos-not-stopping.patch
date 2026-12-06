@@ -1,8 +1,8 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index d535783..be2658a 100644
+index 21e5a33..c36f9dc 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -207,7 +207,7 @@ class Engine:
+@@ -212,7 +212,7 @@ class Engine:
                  timing["t_first"] = time.perf_counter()
              request.events.put(Token(token))
              timing["tokens"].append(token)

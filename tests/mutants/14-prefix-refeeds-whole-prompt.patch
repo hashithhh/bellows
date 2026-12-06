@@ -1,8 +1,8 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index d535783..1eb5236 100644
+index 21e5a33..2fec76c 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -195,7 +195,7 @@ class Engine:
+@@ -200,7 +200,7 @@ class Engine:
      def _decode(self, request: Request, cache, timing: dict) -> str:
          """Run the request to its end; push its Tokens and return the Done reason."""
          # With a prefix hit the cache already holds the reused blocks' tokens: feed only the rest.

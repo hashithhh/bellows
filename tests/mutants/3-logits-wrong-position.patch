@@ -1,13 +1,13 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index df565b8..994e766 100644
+index d5ec116..c32c526 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -287,7 +287,7 @@ class Qwen3(torch.nn.Module):
+@@ -282,7 +282,7 @@ class Qwen3(torch.nn.Module):
          # The head runs on every row, then slices: a one-row matmul may round differently from
          # the full one, and M3 asks for the last row bit for bit.
-         logits = F.linear(self.norm(x), self.lm_head)
+         logits = F.linear(x, self.lm_head)
 -        return logits if all_logits else logits[-1:]
 +        return logits if all_logits else logits[:1]
  
- 
- def load(path: str | os.PathLike, *, dtype: torch.dtype = torch.float32,
+     @torch.no_grad()
+     def forward_batch(self, batch) -> torch.Tensor:

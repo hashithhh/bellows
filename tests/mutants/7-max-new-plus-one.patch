@@ -1,8 +1,8 @@
 diff --git a/src/bellows/engine.py b/src/bellows/engine.py
-index d535783..999036e 100644
+index 21e5a33..49e83e3 100644
 --- a/src/bellows/engine.py
 +++ b/src/bellows/engine.py
-@@ -196,7 +196,7 @@ class Engine:
+@@ -201,7 +201,7 @@ class Engine:
          """Run the request to its end; push its Tokens and return the Done reason."""
          # With a prefix hit the cache already holds the reused blocks' tokens: feed only the rest.
          next_input = request.prompt_ids[len(cache):]
@@ -11,7 +11,7 @@ index d535783..999036e 100644
              if self._stopping.is_set():
                  return "cancelled"
              ids = torch.tensor(next_input, dtype=torch.long, device=self.device)
-@@ -209,7 +209,7 @@ class Engine:
+@@ -214,7 +214,7 @@ class Engine:
              timing["tokens"].append(token)
              if token in self.eos_ids and not request.ignore_eos:
                  return "eos"

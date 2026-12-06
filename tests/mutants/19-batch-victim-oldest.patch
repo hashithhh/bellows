@@ -1,0 +1,13 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index d733784..3bdc5ea 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -109,7 +109,7 @@ class Scheduler:
+             if seq.cache is None:               # preempted earlier in this loop as a victim
+                 continue
+             while self._missing(seq, 1) > free.num_free:
+-                victim = self.running[-1]
++                victim = self.running[1] if len(self.running) > 1 else self.running[-1]
+                 if victim is self.running[0]:
+                     # Unreachable while check() holds: the oldest alone always fits.
+                     raise RuntimeError("the oldest sequence does not fit the pool alone")

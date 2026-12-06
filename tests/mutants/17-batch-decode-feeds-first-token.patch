@@ -1,0 +1,13 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index d733784..4d860be 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -43,7 +43,7 @@ class Sequence:
+             # A first prefill, or a resume after preemption: recompute prompt + generated. The
+             # last generated token was streamed but never fed, so its logits are the next token's.
+             return self.prompt_ids + self.generated
+-        return [self.generated[-1]]
++        return [self.generated[0]]
+ 
+ 
+ @dataclass
