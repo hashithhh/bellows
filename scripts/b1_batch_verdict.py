@@ -24,6 +24,9 @@ from scripts import b1_run_support as support
 
 SCORE = re.compile(r"^Mutation score: (\d+)/(\d+)$", re.M)
 BASELINE = re.compile(r"^Baseline ([0-9a-f]{40})$", re.M)
+# Where a run_mutants.sh run starts in a log: its Baseline line, or the line it prints when the
+# baseline itself failed (that run then has no score and no kills of its own).
+RUN_START = re.compile(r"^(Baseline [0-9a-f]{40}|INVALID baseline:.*)$", re.M)
 # B1-batch §6 (b): the batch-path EOS and length mutants, killed through the batch engine.
 EOS_MUTANTS = ("23-batch-eos-not-stopping", "24-batch-length-before-eos",
                "25-batch-eos-ignores-flag")
@@ -43,7 +46,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def last_run(text):
     """The part of a log from its last Baseline line: a concatenated log cannot lend an earlier
     run's kills or score to the run that names the measured commit."""
-    starts = [m.start() for m in BASELINE.finditer(text)]
+    starts = [m.start() for m in RUN_START.finditer(text)]
     return text[starts[-1]:] if starts else text
 
 
@@ -67,13 +70,13 @@ def mutant_problems(text, measured_commit, same_code=None):
     """Why a run_mutants.sh log cannot stand as this attempt's mutation evidence."""
     same_code = same_code or (lambda a, b: trees(a) is not None and trees(a) == trees(b))
     problems = []
+    text = last_run(text)
     baseline = BASELINE.findall(text)
     if not baseline:
         problems.append("the mutants log names no baseline commit")
     elif not measured_commit or not same_code(baseline[-1], measured_commit):
         problems.append(f"the mutants ran on {baseline[-1][:12]}, whose src/ and tests/ differ "
                         "from the measured commit's")
-    text = last_run(text)
     for name in EOS_MUTANTS:
         lines = re.findall(rf"^KILLED tests/mutants/{re.escape(name)}\.patch: (.*)$", text, re.M)
         killers = [t.strip() for t in lines[-1].split(",")] if lines else []
@@ -137,6 +140,13 @@ def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
             "inputs_sha256": inputs or {}}
 
 
+def read_or_empty(path):
+    try:
+        return support.read_json(path)
+    except (OSError, ValueError):
+        return {}
+
+
 def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -146,10 +156,13 @@ def main(argv=None):
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--mutants-log", type=Path, required=True)
     args = parser.parse_args(argv)
-    b1 = support.read_json(args.run_dir / "b1.json")
-    summary = support.read_json(args.run_dir / "summary.json")
+    # The wrapper's record first: when a start check fails the workload never runs, so b1.json
+    # may be absent, and the attempt still gets its INVALID verdict with the recorded reasons.
+    summary = read_or_empty(args.run_dir / "summary.json")
+    b1 = read_or_empty(args.run_dir / "b1.json")
     text = args.mutants_log.read_text(encoding="utf-8")
-    inputs = {name: file_sha256(args.run_dir / name) for name in ("b1.json", "summary.json")}
+    inputs = {name: file_sha256(args.run_dir / name) for name in ("b1.json", "summary.json")
+              if (args.run_dir / name).exists()}
     shutil.copyfile(args.mutants_log, args.run_dir / "mutants.log")
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),

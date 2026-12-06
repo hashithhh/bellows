@@ -189,9 +189,27 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     assert len(final.mutant_problems(two, "b" * 40, same)) == 3
     assert final.mutation_score(two) == (23, 26)
     assert final.mutation_score(f"{log}Baseline {'b' * 40}\n") is None
+    # A retry whose baseline failed has no score or kills of its own to borrow.
+    retry = f"{log}INVALID baseline: worktree add failed\n"
+    assert final.mutant_problems(retry, "b" * 40, same)
+    assert final.mutation_score(retry) is None
     # A real commit pair: HEAD's code equals HEAD's.
     import subprocess
 
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
                           check=True).stdout.strip()
     assert final.mutant_problems(log.replace("a" * 40, head), head) == []
+
+
+def test_finalizer_gives_a_skipped_workload_its_invalid_verdict(tmp_path):
+    """A failed start check writes summary.json and never runs the workload: no b1.json."""
+    from scripts import b1_batch_verdict as final
+    from scripts import b1_run_support as support
+
+    support.write_json(tmp_path / "summary.json", {"valid": False,
+                                                   "invalid_reasons": ["start: AC offline"]})
+    log = tmp_path / "mutants.txt"
+    log.write_text("Mutation score: 26/26\n")
+    final.main([str(tmp_path), "--mutants-log", str(log)])
+    v = support.read_json(tmp_path / "verdict.json")
+    assert v["verdict"] == "INVALID" and "measurement: start: AC offline" in v["reasons"]

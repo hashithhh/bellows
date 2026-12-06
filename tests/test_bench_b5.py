@@ -119,6 +119,25 @@ def test_one_lost_victim_fails_but_does_not_untest_the_policy(cohort, small):
     assert a["preemption_exercised"] and a["failures"]
 
 
+def test_a_victim_that_errored_does_not_exercise_the_policy(cohort, small):
+    trace, requests = cohort
+    bad = copy.deepcopy(trace)
+    victims = {e["arrival"] for e in bad if e["ev"] == "preempt"}
+    for e in bad:
+        if e["ev"] == "finish" and e["arrival"] in victims:
+            e["reason"] = "error"
+    assert not b5.analyze(bad, copy.deepcopy(requests))["preemption_exercised"]
+
+
+def test_broken_oracle_is_invalid_unless_the_policy_already_failed():
+    n = b5.WARMUP + b5.N
+    cohorts = [cohort_record(c, True) for c in range(n)]
+    broken = lambda _: {"pass": False, "invalid": [(0, "e_by_o")]}  # noqa: E731
+    assert b5.judge_campaign({"cohorts": cohorts}, broken)["verdict"] == "INVALID"
+    cohorts[2]["analysis"]["failures"] = ["decision 4 passed over an eligible head"]
+    assert b5.judge_campaign({"cohorts": cohorts}, broken)["verdict"] == "FAIL"
+
+
 def test_vocab_size_is_the_pinned_models():
     from scripts.b1_gpu import VOCAB_SIZE
 

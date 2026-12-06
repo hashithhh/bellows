@@ -185,7 +185,8 @@ def analyze(trace, requests):
         # §3 asks for at least one victim that had streamed a token, resumed and finished; a
         # victim that went wrong is a failure above, not a reason to call the policy untested.
         "preemption_exercised": any(e["streamed"] >= 1 and e["arrival"] in resumed
-                                    and e["arrival"] in finish for e in preempts),
+                                    and finish.get(e["arrival"], {}).get("reason") == "length"
+                                    for e in preempts),
         "max_wait_ms": max(all_intervals, default=0.0),
         "intervals_ms": all_intervals,
         "request_total_wait_ms": [sum(xs) for xs in intervals.values()],
@@ -336,16 +337,19 @@ def stream_check(run_dir, work, model_dir, cohorts):
     for g in outs["R"]["greedy"]:
         rows.append({"r_by_o": harness.compare(o_score(g["prompt_ids"], g["tokens"]), None,
                                                g["tokens"]), "prompt_len": len(g["prompt_ids"])})
-    failing = []
+    failing, broken = [], []
     for i, row in enumerate(rows):
         for c in ("e_by_r", "e_by_o", "r_by_o"):
-            if c in row and (row[c]["divergences"] or row[c]["incomplete"]
-                             or row[c]["nonfinite_steps"]):
+            if c not in row:
+                continue
+            if row[c]["divergences"] or row[c]["incomplete"]:
                 failing.append((i, c))
-            if c in row:
-                row[c].pop("per_step")
-    return {"distinct_streams": len(cases), "rows": rows, "failing": failing,
-            "pass": not failing}
+            # B1's rules: a non-finite step from O is a broken oracle (INVALID); from R it fails.
+            if row[c]["nonfinite_steps"]:
+                (failing if c == "e_by_r" else broken).append((i, c))
+            row[c].pop("per_step")
+    return {"distinct_streams": len(cases), "rows": rows, "failing": failing, "invalid": broken,
+            "pass": not failing and not broken}
 
 
 # --- driver -------------------------------------------------------------------------------------
@@ -451,7 +455,12 @@ def judge_campaign(record, check_streams):
     ids_ok = all(c["analysis"]["prompt_ids_ok"] for c in cohorts)
     check = (check_streams(cohorts) if ids_ok
              else {"pass": False, "skipped": "prompt ids differ from the pinned ids (§4)"})
-    verdict = ("INVALID" if not ids_ok else "FAIL" if failures or not check["pass"]
+    # Policy failures do not depend on the judges, so they stand even if O broke; a stream
+    # divergence counts only when both judges were valid.
+    if check.get("invalid"):
+        problems.append(f"oracle O gave non-finite logits at {check['invalid'][:10]} (B1 rules)")
+    verdict = ("INVALID" if not ids_ok else "FAIL" if failures
+               else "INVALID" if check.get("invalid") else "FAIL" if not check["pass"]
                else "INVALID" if problems else "BOUNDED ON THIS WORKLOAD")
     # Provisional until `finalize` adds the measurement wrapper's validity record.
     return {"verdict": verdict, "provisional": True, "stopped": stopped, "problems": problems,
