@@ -1,0 +1,18 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index 5b50247..7b835b8 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -152,7 +152,12 @@ class Scheduler:
+                     break
+                 if self.blocks_for(n + 1) > free.num_free:
+                     step.admit_stop = "blocks"
+-                    break
++                    nxt = [w for w in self.waiting if self.blocks_for(len(w.prompt_ids) + len(w.generated) + 1) <= free.num_free]
++                    if not nxt:
++                        break
++                    self.waiting.remove(nxt[0])
++                    self.waiting.insert(0, nxt[0])
++                    continue
+                 self.waiting.pop(0)
+                 seq.cache = PagedKVCache(self.pool, len(seq.prompt_ids) + seq.max_new_tokens)
+                 seq.cache.reserve(n)

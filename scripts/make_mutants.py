@@ -15,8 +15,9 @@ SURVIVORS = {"9-bf16-logits-in-reference"}
 Q, E, R = "src/bellows/model/qwen3.py", "src/bellows/engine.py", "src/bellows/reference.py"
 P = "src/bellows/kv/block_table.py"
 X = "src/bellows/kv/prefix_cache.py"
+S, B = "src/bellows/scheduler.py", "src/bellows/batch_engine.py"
 MUTANTS = {
- "1-rope-shift-after-prefill": [(Q, "positions = torch.arange(start, start + t,", "positions = torch.arange(start + (start > 0), start + (start > 0) + t,")],
+ "1-rope-shift-after-prefill": [(Q, "torch.arange(s, s + ids.numel(),", "torch.arange(s + (s > 0), s + (s > 0) + ids.numel(),")],
  "2-kv-next-slot": [(Q, "self.k[layer, :, self.length:self.length + k.shape[1]] = k\n        self.v[layer, :, self.length:self.length + v.shape[1]] = v", "self.k[layer, :, self.length + 1:self.length + 1 + k.shape[1]] = k\n        self.v[layer, :, self.length + 1:self.length + 1 + v.shape[1]] = v")],
  "3-logits-wrong-position": [(Q, "return logits if all_logits else logits[-1:]", "return logits if all_logits else logits[:1]")],
  "4-eos-not-stopping": [(E, "if token in self.eos_ids and not request.ignore_eos:", "if False:")],
@@ -38,6 +39,24 @@ MUTANTS = {
  "13-prefix-key-ignores-parent": [(X, "key = (parent, tuple(", "key = (0, tuple(")],
  "14-prefix-refeeds-whole-prompt": [(E, "next_input = request.prompt_ids[len(cache):]", "next_input = request.prompt_ids")],
  "15-prefix-matches-last-token": [(X, "for _, key in self._keys(token_ids[:-1]):", "for _, key in self._keys(token_ids):")],
+ # Phase 3 (3.1-3.3): the scheduler, batch engine and packed forward, killed by B1 CPU
+ # [batch-staggered]/[batch-all] or the scheduler / batch-engine contract tests.
+ "16-batch-resume-feeds-prompt-only": [(S, "            return self.prompt_ids + self.generated\n", "            return list(self.prompt_ids)\n")],
+ "17-batch-decode-feeds-first-token": [(S, "        return [self.generated[-1]]", "        return [self.generated[0]]")],
+ "18-batch-logits-row-off-by-one": [(Q, "last = torch.tensor([n - 1 for n in", "last = torch.tensor([max(n - 2, 0) for n in")],
+ "19-batch-victim-oldest": [(S, "                victim = self.running[-1]\n", "                victim = self.running[1] if len(self.running) > 1 else self.running[-1]\n")],
+ "20-batch-head-overtaken": [(S, "                if self.blocks_for(n + 1) > free.num_free:\n                    step.admit_stop = \"blocks\"\n                    break\n",
+                              "                if self.blocks_for(n + 1) > free.num_free:\n                    step.admit_stop = \"blocks\"\n                    nxt = [w for w in self.waiting if self.blocks_for(len(w.prompt_ids) + len(w.generated) + 1) <= free.num_free]\n                    if not nxt:\n                        break\n                    self.waiting.remove(nxt[0])\n                    self.waiting.insert(0, nxt[0])\n                    continue\n")],
+ "21-batch-no-release-on-finish": [(S, "        if seq.cache is not None:\n            seq.cache.release()\n            seq.cache = None\n        if seq in self.running:", "        if seq in self.running:")],
+ "22-batch-positions-from-zero": [(Q, "            starts.append(0 if cache is None else len(cache))", "            starts.append(0)")],
+ # Batch-path EOS and length (B1-batch §6: the CPU EOS fallback must cover the batch engine) and
+ # the two B5 §2 admission rules, at their decision boundaries.
+ "23-batch-eos-not-stopping": [(B, "            if token in self.eos_ids and not s.ignore_eos:", "            if False:")],
+ "24-batch-length-before-eos": [(B, "            if token in self.eos_ids and not s.ignore_eos:\n                self._finish(s, \"eos\", None)\n            elif len(s.generated) == s.max_new_tokens:\n                self._finish(s, \"length\", None)",
+                                 "            if len(s.generated) == s.max_new_tokens:\n                self._finish(s, \"length\", None)\n            elif token in self.eos_ids and not s.ignore_eos:\n                self._finish(s, \"eos\", None)")],
+ "25-batch-eos-ignores-flag": [(B, "            if token in self.eos_ids and not s.ignore_eos:", "            if token in self.eos_ids:")],
+ "26-sched-admit-without-next-slot": [(S, "                if self.blocks_for(n + 1) > free.num_free:", "                if self.blocks_for(n) > free.num_free:")],
+ "27-sched-budget-charges-decode": [(S, "        budget = self.token_budget\n", "        budget = self.token_budget - len(step.decode)\n")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:
@@ -45,7 +64,7 @@ for name, edits in MUTANTS.items():
         text = p.read_text()
         assert text.count(a) == 1, (name, a)
         p.write_text(text.replace(a, b))
-    diff = subprocess.run(["git", "diff"], cwd=root, capture_output=True, text=True, check=True).stdout
+    diff = subprocess.run(["git", "diff", "--", "src"], cwd=root, capture_output=True, text=True, check=True).stdout
     target = out / "survivors" if name in SURVIVORS else out
     target.mkdir(exist_ok=True)
     (target / f"{name}.patch").write_text(diff)

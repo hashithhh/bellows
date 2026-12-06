@@ -1,0 +1,13 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index 5b50247..b4c69a5 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -150,7 +150,7 @@ class Scheduler:
+                 if n > budget:
+                     step.admit_stop = "budget"
+                     break
+-                if self.blocks_for(n + 1) > free.num_free:
++                if self.blocks_for(n) > free.num_free:
+                     step.admit_stop = "blocks"
+                     break
+                 self.waiting.pop(0)

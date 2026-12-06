@@ -1,0 +1,13 @@
+diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
+index d5ec116..a4aa4d1 100644
+--- a/src/bellows/model/qwen3.py
++++ b/src/bellows/model/qwen3.py
+@@ -300,7 +300,7 @@ class Qwen3(torch.nn.Module):
+         for ids, _ in batch:
+             self.check_ids(ids)
+         x = self._hidden(batch)
+-        last = torch.tensor([n - 1 for n in itertools.accumulate(ids.numel() for ids, _ in batch)],
++        last = torch.tensor([max(n - 2, 0) for n in itertools.accumulate(ids.numel() for ids, _ in batch)],
+                             device=self.device)
+         return F.linear(x[last], self.lm_head)
+ 

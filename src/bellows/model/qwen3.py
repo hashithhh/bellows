@@ -1,3 +1,5 @@
+# 2026-12-06 (Phase 3, step 3.1): packed multi-sequence
+# forward (`forward_batch`, attention split per sequence).
 """Qwen3 forward pass on HF safetensors weights, with a contiguous KV cache for one sequence.
 
 Spec: docs/specs/model-qwen3.md. transformers is the test oracle only (ADR-007). The arithmetic
@@ -8,6 +10,7 @@ Attention goes through `F.scaled_dot_product_attention`, so the D7 backend switc
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from dataclasses import dataclass, fields
@@ -155,16 +158,32 @@ class Attention(torch.nn.Module):
         self.heads, self.kv_heads, self.head_dim = (
             c.num_attention_heads, c.num_key_value_heads, c.head_dim)
 
-    def forward(self, x, cos, sin, past_k, past_v):
-        """x [T, hidden]; past_k/past_v [kv_heads, L, D] or None. Returns (out, k, v) for x."""
-        t = x.shape[0]
-        # QK-norm is per head, before RoPE (Qwen3's change from Qwen2).
-        q = self.q_norm(F.linear(x, self.q_proj).view(t, self.heads, self.head_dim))
-        k = self.k_norm(F.linear(x, self.k_proj).view(t, self.kv_heads, self.head_dim))
-        v = F.linear(x, self.v_proj).view(t, self.kv_heads, self.head_dim)
+    def forward(self, x, cos, sin, segments):
+        """x [T, hidden] holds one or more sequences back to back (3.1: a packed batch).
+        `segments` lists (t, past_k, past_v) per sequence, in order, summing to T; past_k/past_v
+        are [kv_heads, L, D] or None. Returns (out [T, hidden], [(k, v) per sequence])."""
+        t_all = x.shape[0]
+        # Projections, QK-norm and RoPE are per token, so they run once over every sequence's
+        # tokens: this is where batching saves work. Only attention is per sequence.
+        q = self.q_norm(F.linear(x, self.q_proj).view(t_all, self.heads, self.head_dim))
+        k = self.k_norm(F.linear(x, self.k_proj).view(t_all, self.kv_heads, self.head_dim))
+        v = F.linear(x, self.v_proj).view(t_all, self.kv_heads, self.head_dim)
         q, k, v = q.transpose(0, 1), k.transpose(0, 1), v.transpose(0, 1)  # [heads, T, D]
         q, k = rope(q, cos, sin), rope(k, cos, sin)
 
+        outs, new_kv, start = [], [], 0
+        for t, past_k, past_v in segments:
+            sl = slice(start, start + t)
+            start += t
+            outs.append(self._attend(q[:, sl], k[:, sl], v[:, sl], past_k, past_v))
+            new_kv.append((k[:, sl], v[:, sl]))
+        out = outs[0] if len(outs) == 1 else torch.cat(outs, dim=1)
+        out = out.transpose(0, 1).reshape(t_all, self.heads * self.head_dim)
+        return F.linear(out, self.o_proj), new_kv
+
+    def _attend(self, q, k, v, past_k, past_v):
+        """One sequence: q, k, v [heads or kv_heads, t, D] for its new tokens. Returns [heads, t, D]."""
+        t = q.shape[1]
         keys = k if past_k is None else torch.cat([past_k, k], dim=1)
         values = v if past_v is None else torch.cat([past_v, v], dim=1)
         past = keys.shape[1] - t
@@ -179,12 +198,10 @@ class Attention(torch.nn.Module):
         else:
             # is_causal aligns the triangle top-left, which is wrong once a prefix is cached:
             # new token i sits at position past+i and may see keys 0 … past+i.
-            seen = torch.arange(past + t, device=x.device)
-            mask, causal = seen[None, :] <= past + torch.arange(t, device=x.device)[:, None], False
-        out = F.scaled_dot_product_attention(
+            seen = torch.arange(past + t, device=q.device)
+            mask, causal = seen[None, :] <= past + torch.arange(t, device=q.device)[:, None], False
+        return F.scaled_dot_product_attention(
             q[None], keys[None], values[None], attn_mask=mask, is_causal=causal)[0]
-        out = out.transpose(0, 1).reshape(t, self.heads * self.head_dim)
-        return F.linear(out, self.o_proj), k, v
 
 
 def rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -205,13 +222,13 @@ class Layer(torch.nn.Module):
         self.up_proj = torch.nn.Parameter(mlp["up_proj.weight"], requires_grad=False)
         self.down_proj = torch.nn.Parameter(mlp["down_proj.weight"], requires_grad=False)
 
-    def forward(self, x, cos, sin, past_k, past_v):
-        a, k, v = self.self_attn(self.input_layernorm(x), cos, sin, past_k, past_v)
+    def forward(self, x, cos, sin, segments):
+        a, new_kv = self.self_attn(self.input_layernorm(x), cos, sin, segments)
         x = x + a
         h = self.post_attention_layernorm(x)
         x = x + F.linear(F.silu(F.linear(h, self.gate_proj)) * F.linear(h, self.up_proj),
                          self.down_proj)
-        return x, k, v
+        return x, new_kv
 
 
 class Qwen3(torch.nn.Module):
@@ -259,33 +276,68 @@ class Qwen3(torch.nn.Module):
                 *, all_logits: bool = False) -> torch.Tensor:
         """`cache` is a KVCache, a kv.block_table.PagedKVCache or None."""
         self.check_ids(input_ids)
-        t = input_ids.numel()
-        start = 0 if cache is None else len(cache)
-        if cache is not None:
-            cache.reserve(t)  # before any compute: too long or no free blocks fails here
+        x = self._hidden([(input_ids, cache)])
+        # The head runs on every row, then slices: a one-row matmul may round differently from
+        # the full one, and M3 asks for the last row bit for bit.
+        logits = F.linear(x, self.lm_head)
+        return logits if all_logits else logits[-1:]
 
-        positions = torch.arange(start, start + t, device=self.device, dtype=torch.float)
+    @torch.no_grad()
+    def forward_batch(self, batch) -> torch.Tensor:
+        """One step over several sequences (3.1, ADR-014): `batch` lists (input_ids, cache) with
+        distinct caches, each sequence's new tokens a prefill or a single decode token. Returns
+        each sequence's last-position logits, [len(batch), V].
+
+        The head runs on the last rows only: on all rows a 2,048-token prefill would need
+        2,048 × 151,936 fp32 logits (1.2 GB). Each sequence's tokens are still computed exactly as
+        in `forward` up to rounding from the different matmul row counts, which B1 judges."""
+        if not batch:
+            raise ValueError("batch is empty")
+        if len({id(cache) for _, cache in batch}) != len(batch) or any(c is None for _, c in batch):
+            raise ValueError("each sequence needs its own cache")
+        for ids, _ in batch:
+            self.check_ids(ids)
+        x = self._hidden(batch)
+        last = torch.tensor([n - 1 for n in itertools.accumulate(ids.numel() for ids, _ in batch)],
+                            device=self.device)
+        return F.linear(x[last], self.lm_head)
+
+    def _hidden(self, batch) -> torch.Tensor:
+        """Final-norm hidden states [sum T, hidden] for (input_ids, cache or None) pairs."""
+        starts = []
+        for ids, cache in batch:
+            starts.append(0 if cache is None else len(cache))
+        # Reserve before any compute: too long or no free blocks fails here. A failure part way
+        # leaves earlier caches holding blocks they will use on retry or free on release.
+        for (ids, cache) in batch:
+            if cache is not None:
+                cache.reserve(ids.numel())
+
+        positions = torch.cat([torch.arange(s, s + ids.numel(), device=self.device,
+                                            dtype=torch.float)
+                               for s, (ids, _) in zip(starts, batch)])
         angles = positions[:, None] * self.inv_freq[None, :]
         angles = torch.cat((angles, angles), dim=-1)
         cos, sin = angles.cos().to(self.dtype)[None], angles.sin().to(self.dtype)[None]
 
-        x = F.embedding(input_ids.to(self.device, torch.long), self.embed_tokens)
+        input_ids = torch.cat([ids.to(self.device, torch.long) for ids, _ in batch])
+        x = F.embedding(input_ids, self.embed_tokens)
         new_kv = []
         for i, layer in enumerate(self.layers):
-            past_k = past_v = None
-            if cache is not None and start > 0:
-                past_k, past_v = cache.past(i)
-            x, k, v = layer(x, cos, sin, past_k, past_v)
-            new_kv.append((k, v))
-        # Write the cache only after every layer succeeded, so a failure leaves it as it was.
-        if cache is not None:
-            for i, (k, v) in enumerate(new_kv):
-                cache.write(i, k, v)
-            cache.advance(t)
-        # The head runs on every row, then slices: a one-row matmul may round differently from
-        # the full one, and M3 asks for the last row bit for bit.
-        logits = F.linear(self.norm(x), self.lm_head)
-        return logits if all_logits else logits[-1:]
+            segments = []
+            for s, (ids, cache) in zip(starts, batch):
+                past = cache.past(i) if cache is not None and s > 0 else (None, None)
+                segments.append((ids.numel(), *past))
+            x, kv = layer(x, cos, sin, segments)
+            new_kv.append(kv)
+        # Write the caches only after every layer succeeded, so a failure leaves them as they were.
+        for j, (ids, cache) in enumerate(batch):
+            if cache is None:
+                continue
+            for i, kv in enumerate(new_kv):
+                cache.write(i, *kv[j])
+            cache.advance(ids.numel())
+        return self.norm(x)
 
 
 def load(path: str | os.PathLike, *, dtype: torch.dtype = torch.float32,

@@ -1,0 +1,13 @@
+diff --git a/src/bellows/batch_engine.py b/src/bellows/batch_engine.py
+index 0b8e35d..7adb9b0 100644
+--- a/src/bellows/batch_engine.py
++++ b/src/bellows/batch_engine.py
+@@ -222,7 +222,7 @@ class BatchEngine:
+             if s.payload["t_first"] is None:
+                 s.payload["t_first"] = now
+             s.payload["request"].events.put(Token(token))
+-            if token in self.eos_ids and not s.ignore_eos:
++            if token in self.eos_ids:
+                 self._finish(s, "eos", None)
+             elif len(s.generated) == s.max_new_tokens:
+                 self._finish(s, "length", None)

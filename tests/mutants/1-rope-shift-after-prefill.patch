@@ -1,13 +1,13 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index df565b8..0a9b9e8 100644
+index d5ec116..e9ae194 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -266,7 +266,7 @@ class Qwen3(torch.nn.Module):
-         if cache is not None:
-             cache.reserve(t)  # before any compute: too long or no free blocks fails here
+@@ -315,7 +315,7 @@ class Qwen3(torch.nn.Module):
+             if cache is not None:
+                 cache.reserve(ids.numel())
  
--        positions = torch.arange(start, start + t, device=self.device, dtype=torch.float)
-+        positions = torch.arange(start + (start > 0), start + (start > 0) + t, device=self.device, dtype=torch.float)
+-        positions = torch.cat([torch.arange(s, s + ids.numel(), device=self.device,
++        positions = torch.cat([torch.arange(s + (s > 0), s + (s > 0) + ids.numel(), device=self.device,
+                                             dtype=torch.float)
+                                for s, (ids, _) in zip(starts, batch)])
          angles = positions[:, None] * self.inv_freq[None, :]
-         angles = torch.cat((angles, angles), dim=-1)
-         cos, sin = angles.cos().to(self.dtype)[None], angles.sin().to(self.dtype)[None]

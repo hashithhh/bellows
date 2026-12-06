@@ -205,3 +205,45 @@ def test_f4_unexpected_tensor(make_checkpoint):
 def test_f5_bad_dtype(tiny_checkpoint):
     with pytest.raises(ValueError):
         qwen3.load(tiny_checkpoint, dtype=torch.float16)
+
+
+def test_mb1_forward_batch_matches_each_sequence(model, tiny_prompts):
+    """3.1: one packed forward over prefills and decodes gives each sequence the last-position
+    logits of its own forward, and leaves each cache as its own forward would (up to rounding:
+    the matmuls see different row counts). Contiguous and paged caches both."""
+    from bellows.kv.allocator import KVPool
+    from bellows.kv.block_table import PagedKVCache
+
+    pool = KVPool(model.config, 64, block_size=4, dtype=torch.float32, device="cpu")
+    for paged in (False, True):
+        new = (lambda: PagedKVCache(pool, 80)) if paged else (lambda: model.new_cache(80))
+        a, b = [new() for _ in tiny_prompts], [new() for _ in tiny_prompts]
+        batch = []
+        for i, p in enumerate(tiny_prompts):
+            if i % 2:                       # odd: already prefilled, decodes one token now
+                model(ids(p), a[i])
+                model(ids(p), b[i])
+                batch.append((ids([7 + i]), a[i]))
+            else:                           # even: prefills in the batch
+                batch.append((ids(p), a[i]))
+        out = model.forward_batch(batch)
+        assert out.shape == (len(tiny_prompts), model.config.vocab_size)
+        for j, (x, _) in enumerate(batch):
+            torch.testing.assert_close(out[j], model(x, b[j])[0], **TOL)
+            assert len(a[j]) == len(b[j])
+            for layer in range(model.config.num_hidden_layers):
+                for got, want in zip(a[j].past(layer), b[j].past(layer)):
+                    torch.testing.assert_close(got, want, **TOL)
+        if paged:
+            for c in a + b:
+                c.release()
+
+
+def test_mb2_forward_batch_refuses_bad_batches(model):
+    c = model.new_cache(8)
+    with pytest.raises(ValueError):
+        model.forward_batch([])
+    with pytest.raises(ValueError):
+        model.forward_batch([(ids([1]), c), (ids([2]), c)])
+    with pytest.raises(ValueError):
+        model.forward_batch([(ids([1]), None)])

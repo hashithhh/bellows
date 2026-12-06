@@ -164,3 +164,117 @@ def test_a_stored_judge_refuses_a_query_it_never_scored():
     assert judge([1], [2])[0].top_ids[0] == 2
     with pytest.raises(KeyError):
         judge([1], [3])
+
+
+class Gated:
+    """An SSE server that sends each response's first token line but holds the blank line that
+    completes the event until the test releases it, and logs when each request arrived, to check
+    the send rules (B1-batch §3): G1 waits for a complete first token event, G2 keeps order."""
+
+    def __init__(self, n):
+        self.arrived, self.release = [], [threading.Event() for _ in range(n)]
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def do_POST(handler):
+                request = json.loads(handler.rfile.read(int(handler.headers["Content-Length"])))
+                k = int(request["prompt"])
+                outer.arrived.append(k)
+                handler.send_response(200)
+                handler.send_header("Content-Type", "text/event-stream")
+                handler.end_headers()
+                handler.wfile.write(b": ok\n\n")
+                rest = body(E_TOKENS, [k])[len(b": ok\n\n"):]
+                cut = rest.index(b"\n\n") + 1
+                handler.wfile.write(rest[:cut])      # the data line, not the closing blank line
+                handler.wfile.flush()
+                outer.release[k].wait(10)
+                handler.wfile.write(rest[cut:])
+
+            def log_message(handler, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+
+def gpu_capture(url, n, sending):
+    return gpu.capture_batch(url, [(str(k), True) for k in range(n)], sending, timeout=10,
+                             deadline=20)
+
+
+def harness_capture(url, n, sending):
+    return harness.capture_concurrent(url, [(str(k), len(E_TOKENS), True) for k in range(n)],
+                                      sending, vocab_size=V, timeout=10, deadline=20)
+
+
+@pytest.mark.parametrize("sending", ["staggered", "all"])
+@pytest.mark.parametrize("capture", [gpu_capture, harness_capture])
+def test_capture_batch_send_rules(sending, capture):
+    n = 4
+    gated = Gated(n)
+    out = {}
+
+    def run():
+        out["records"] = capture(gated.url, n, sending)
+
+    t = threading.Thread(target=run)
+    t.start()
+    time.sleep(0.5)
+    if sending == "staggered":
+        assert gated.arrived == [0], "request 1 was sent before request 0's first token"
+        for k in range(n):
+            gated.release[k].set()
+            time.sleep(0.3)
+            assert gated.arrived == list(range(min(k + 2, n)))
+    else:
+        # G2: every request is sent before any response has started (each first token is held).
+        # Arrival order at this threaded test server is not deterministic; the engine's own
+        # arrival order is checked on its trace (b1_batch_coverage).
+        assert sorted(gated.arrived) == list(range(n)), "G2 waited on a response before sending"
+        for e in gated.release:
+            e.set()
+    t.join(20)
+    records = out["records"]
+    if capture is harness_capture:
+        assert all(not isinstance(r, harness.Malformed) for r in records), records
+        assert [r[0] for r in records] == [E_TOKENS] * n
+    else:
+        assert [r["status"] for r in records] == [200] * n
+        assert all(not r["problem"] for r in records)
+        assert all(r["t_send_ns"] <= r["t_eof_ns"] for r in records)
+        assert [gpu.parse_capture(r, V) for r in records] == [E_TOKENS] * n
+    gated.server.shutdown()
+    gated.server.server_close()
+
+
+@pytest.mark.parametrize("chunks,released_at", [
+    # A comment that mentions token_id is not a token event.
+    ([b': "token_id"\n\n', b'data: {"token_id": 1, "text": ""}\n', b"\n"], 2),
+    # CRLF framing, split inside the line ending.
+    ([b'data: {"token_id": 1, "text": ""}\r', b"\n\r", b"\n"], 2),
+    # The blank line closing the event arrives on its own.
+    ([b'data: {"token_id": 1, "text": ""}\n', b"\n"], 1),
+])
+def test_first_token_watch_releases_on_a_complete_token_event(chunks, released_at):
+    watch = harness.FirstTokenWatch(V)
+    seen = [watch.feed(c) for c in chunks]
+    assert seen.index(True) == released_at
+
+
+def test_non_finite_judge_steps_survive_the_json_handoff():
+    """A NaN or infinite logit must reach the parent's verdict, not break the strict JSON file."""
+    from scripts import b1_run_support as support
+
+    nan, inf = float("nan"), float("inf")
+    steps = [harness.Step(1, nan, (1, 2), (nan, -inf), False), harness.Step(2, 0.5, (2,), (0.5,),
+                                                                            True)]
+    text = support.encode_json({"scores": [{"prompt_ids": [0], "continuation": [1, 2],
+                                            "steps": gpu.steps_json(steps)}]})
+    scores = json.loads(text)["scores"]
+    back = gpu.stored_judge(scores)([0], [1, 2])
+    assert [s.finite for s in back] == [False, True] and back[1].token_logit == 0.5
+    assert back[0].top_logits[1] == -inf and back[0].token_logit != back[0].token_logit

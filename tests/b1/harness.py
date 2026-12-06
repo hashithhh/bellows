@@ -430,6 +430,136 @@ def split_lines(buffer, final=False):
     return lines, buffer[start:]
 
 
+class FirstTokenWatch:
+    """Feeds raw SSE bytes as they arrive; `feed` returns True once a token event is complete
+    (its data line and the blank line closing it), which is when a client has read it (B1-batch
+    §3, G1's send rule). A stream that breaks the contract also returns True: the sender must
+    not wait on it."""
+
+    def __init__(self, vocab_size):
+        self.reader, self.pending, self.done = EventReader(vocab_size), b"", False
+
+    def feed(self, chunk):
+        if self.done:
+            return True
+        lines, self.pending = split_lines(self.pending + chunk)
+        try:
+            for line in lines:
+                text = line.decode("utf-8")
+                self.reader.feed(text)
+                if text == "" and self.reader.ids:
+                    self.done = True
+                    break
+        except (Malformed, UnicodeDecodeError):
+            self.done = True
+        return self.done
+
+
+async def burst(base_url, bodies, *, timeout, deadline, max_bytes=MAX_BODY_BYTES):
+    """B1-batch §3, G2: every request at once, in order, each on its own connection. All the
+    connections are opened first; then the requests are written back to back in send order, with
+    no wait on any response; then every response is read concurrently to EOF. HTTP/1.0, so the
+    body is the raw SSE bytes up to the server's close. The engine's arrival order is still
+    checked on its trace (`scripts/b1_batch_coverage.py`). Returns per request
+    {"status", "content_type", "body", "problem", "t_send_ns", "t_eof_ns"}."""
+    import time
+    from urllib.parse import urlsplit
+
+    url = urlsplit(base_url)
+    records = [{"status": None, "content_type": None, "body": b"", "problem": None,
+                "t_send_ns": None, "t_eof_ns": None} for _ in bodies]
+
+    async def connect():
+        return await asyncio.wait_for(asyncio.open_connection(url.hostname, url.port), timeout)
+
+    # Connect one after another, so the server accepts them in send order too.
+    conns = []
+    for _ in bodies:
+        try:
+            conns.append(await connect())
+        except (OSError, TimeoutError) as error:
+            conns.append(error)
+    for record, conn, body in zip(records, conns, bodies):
+        if isinstance(conn, BaseException):
+            record["problem"] = f"connection: {type(conn).__name__}: {conn}"
+            continue
+        data = json.dumps(body).encode()
+        head = (f"POST /generate HTTP/1.0\r\nHost: {url.netloc}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(data)}\r\n\r\n")
+        record["t_send_ns"] = time.perf_counter_ns()
+        conn[1].write(head.encode() + data)
+        try:
+            await conn[1].drain()
+        except OSError as error:
+            record["problem"] = f"connection: {type(error).__name__}: {error}"
+
+    async def read(record, conn):
+        if record["problem"] is not None:
+            return
+        reader, writer = conn
+        raw = b""
+        try:
+            async with asyncio.timeout(deadline):
+                while chunk := await asyncio.wait_for(reader.read(1 << 16), timeout):
+                    raw += chunk
+                    if len(raw) > max_bytes:
+                        record["problem"] = "the response passed the harness's limit"
+                        break
+        except TimeoutError:
+            record["problem"] = f"the request ran past its {deadline} s deadline or a read stalled"
+        except OSError as error:
+            record["problem"] = f"connection: {type(error).__name__}: {error}"
+        finally:
+            writer.close()
+            record["t_eof_ns"] = time.perf_counter_ns()
+        head, sep, rest = raw.partition(b"\r\n\r\n")
+        if not sep:
+            record["problem"] = record["problem"] or "no HTTP response head"
+            return
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ", 2)
+        record["status"] = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            if name.strip().lower() == "content-type":
+                record["content_type"] = value.strip()
+            if name.strip().lower() == "transfer-encoding":
+                record["problem"] = record["problem"] or f"unexpected transfer-encoding {value!r}"
+        record["body"] = rest
+
+    await asyncio.gather(*(read(r, c) for r, c in zip(records, conns)))
+    return records
+
+
+def parse_record(record, vocab_size, max_tokens):
+    """(token_ids, final_event) from a `burst` record, or raises Malformed: the same checks as
+    `stream` applies to a live response."""
+    wire = record["body"]
+    if record["problem"]:
+        raise Malformed(record["problem"], [], wire)
+    if record["status"] != 200:
+        raise Malformed(f"HTTP {record['status']}", [], wire)
+    media = (record["content_type"] or "").split(";")[0].strip().lower()
+    if media != "text/event-stream":
+        raise Malformed(f"content-type {record['content_type']!r}, not text/event-stream", [],
+                        wire)
+    lines, rest = split_lines(wire, final=True)
+    raw = []
+    try:
+        if rest:
+            raise Malformed("the stream ended inside a line (no line ending)", raw)
+        texts = []
+        for line in lines:
+            try:
+                texts.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                raise Malformed("a line that is not UTF-8", raw) from None
+        return read_events(texts, vocab_size, max_tokens=max_tokens, raw=raw)
+    except Malformed as error:
+        error.wire = wire
+        raise
+
+
 def stream(
     base_url,
     prompt,
@@ -456,7 +586,23 @@ def stream(
 
 
 async def _stream(
-    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes
+    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
+    release=None, release_on="first_token",
+):
+    """`release`: an asyncio.Event a concurrent sender waits on before sending the next request
+    (B1-batch §3, G1): set once the first token event is complete (its closing blank line read),
+    and when the request ends, so a sender never waits forever."""
+    try:
+        return await _stream_inner(base_url, prompt, max_new_tokens, ignore_eos, vocab_size,
+                                   timeout, deadline, max_bytes, release, release_on)
+    finally:
+        if release is not None:
+            release.set()
+
+
+async def _stream_inner(
+    base_url, prompt, max_new_tokens, ignore_eos, vocab_size, timeout, deadline, max_bytes,
+    release=None, release_on="first_token",
 ):
     import httpx
 
@@ -472,6 +618,9 @@ async def _stream(
                 reader.raw.append(chunk.decode("utf-8", errors="replace"))
                 reader.fail("a line that is not UTF-8")
             reader.feed(line)
+            # A blank line closes an event: once one closes after a token, that token is read.
+            if release is not None and release_on == "first_token" and line == "" and reader.ids:
+                release.set()
 
     try:
         async with asyncio.timeout(deadline):
@@ -718,6 +867,52 @@ def token_problems(tokens, vocab_size):
     return [i for i, t in enumerate(tokens) if not is_int(t) or not 0 <= t < vocab_size]
 
 
+SENDING = ("sequential", "staggered", "all")
+
+
+
+def capture_concurrent(base_url, requests, sending, *, vocab_size, timeout=600, deadline=None,
+                       max_bytes=MAX_BODY_BYTES):
+    """Send `requests` ([(text, max_new_tokens, ignore_eos)]) to one server concurrently and read
+    every stream to EOF (B1-batch §3). "all": every request at once, in order (`burst`).
+    "staggered": request k+1 starts once request k's first token event has been read.
+    Returns, per request, (token_ids, final_event) or the Malformed it raised."""
+    if sending not in ("staggered", "all"):
+        raise ValueError(f"sending must be 'staggered' or 'all', got {sending!r}")
+
+    release_on = "first_token"
+
+    async def one(req, release):
+        text, n, ignore_eos = req
+        try:
+            return await _stream(base_url, text, n, ignore_eos, vocab_size, timeout, deadline,
+                                 max_bytes, release, release_on)
+        except Malformed as error:
+            return error
+
+    async def main():
+        if sending == "all":
+            bodies = [{"prompt": text, "max_new_tokens": n, "ignore_eos": ignore_eos}
+                      for text, n, ignore_eos in requests]
+            records = await burst(base_url, bodies, timeout=timeout, deadline=deadline,
+                                  max_bytes=max_bytes)
+            out = []
+            for record, (_, n, _) in zip(records, requests):
+                try:
+                    out.append(parse_record(record, vocab_size, n))
+                except Malformed as error:
+                    out.append(error)
+            return out
+        tasks = []
+        for req in requests:
+            release = asyncio.Event()
+            tasks.append(asyncio.create_task(one(req, release)))
+            await release.wait()
+        return [await t for t in tasks]
+
+    return asyncio.run(main())
+
+
 def run_b1(
     prompts,
     *,
@@ -734,8 +929,19 @@ def run_b1(
     calibration=None,
     timeout=600,
     deadline=None,
+    sending="sequential",
+    coverage=None,
 ):
     """Run B1 over `prompts` ([(prompt_id, text)]) against the server at `base_url`.
+
+    `sending`: "sequential" (Phases 1–2: one stream at a time) or, for B1 at batch > 1
+    (docs/prereg/B1-batch.md §2–§3), "staggered" or "all": the 2 × len(prompts) streams, in the
+    order prompt 0 true, prompt 0 false, prompt 1 true, …, are all captured concurrently first
+    (`capture_concurrent`), then judged exactly as in the sequential mode. Those modes need
+    `coverage(sent)`: given, per request in send order, {"prompt_ids", "t_submit", "tokens"}
+    (from its final event and token events; None for a malformed stream), it returns the engine-trace coverage of
+    `scripts/b1_batch_coverage.check`. The summary's verdict is then B1-batch §5's (see
+    `apply_batch_verdict`): a batch run never passes on B1.md's verdict alone.
 
     `r_greedy(prompt_ids)` is R's own continuation of `max_new_tokens` tokens, EOS ignored, for
     R judged by O. Its ids are checked like E's before O scores them. `timeout` bounds each HTTP
@@ -749,30 +955,54 @@ def run_b1(
     if not is_int(max_new_tokens) or max_new_tokens < 1:
         raise ValueError(f"max_new_tokens must be an integer >= 1, got {max_new_tokens!r}")
     eos_ids = set(eos_ids)
+    if sending not in SENDING:
+        raise ValueError(f"sending must be one of {SENDING}, got {sending!r}")
+    captured = None
+    if sending != "sequential" and coverage is None:
+        raise ValueError("a concurrent run needs `coverage`: B1-batch §5 judges the engine trace")
+    if sending != "sequential":
+        flat = capture_concurrent(
+            base_url,
+            [(text, max_new_tokens, flag) for _, text in prompts for flag in (True, False)],
+            sending, vocab_size=vocab_size, timeout=timeout, deadline=deadline)
+        captured = [flat[i:i + 2] for i in range(0, len(flat), 2)]
+        sent = []
+        for (_, text), pair in zip(prompts, captured):
+            for result in pair:
+                bad = isinstance(result, Malformed)
+                sent.append({"prompt_ids": list(encode(text)),
+                             "t_submit": None if bad else result[1]["timing"]["t_submit"],
+                             "tokens": None if bad else list(result[0])})
     records = []
-    for prompt_id, text in prompts:
+    for index, (prompt_id, text) in enumerate(prompts):
         ids = list(encode(text))
         rec = {"prompt": prompt_id, "prompt_tokens": len(ids)}
         records.append(rec)
         try:
-            full, final = stream(
-                base_url,
-                text,
-                max_new_tokens,
-                ignore_eos=True,
-                vocab_size=vocab_size,
-                timeout=timeout,
-                deadline=deadline,
-            )
-            stopped, final_eos = stream(
-                base_url,
-                text,
-                max_new_tokens,
-                ignore_eos=False,
-                vocab_size=vocab_size,
-                timeout=timeout,
-                deadline=deadline,
-            )
+            if captured is not None:
+                for result in captured[index]:
+                    if isinstance(result, Malformed):
+                        raise result
+                (full, final), (stopped, final_eos) = captured[index]
+            else:
+                full, final = stream(
+                    base_url,
+                    text,
+                    max_new_tokens,
+                    ignore_eos=True,
+                    vocab_size=vocab_size,
+                    timeout=timeout,
+                    deadline=deadline,
+                )
+                stopped, final_eos = stream(
+                    base_url,
+                    text,
+                    max_new_tokens,
+                    ignore_eos=False,
+                    vocab_size=vocab_size,
+                    timeout=timeout,
+                    deadline=deadline,
+                )
         except Malformed as error:
             rec["malformed"] = error.record()
             continue
@@ -805,7 +1035,23 @@ def run_b1(
         rec["e_by_o"] = compare(o_score(ids, full), eps, full)
         # Both fp32: strict. Ids that are not ids are never scored; R's problem fails the prompt.
         rec["r_by_o"] = None if bad else compare(o_score(ids, r_tokens), None, r_tokens)
-    return {"prompts": records, "summary": summarize(records, eps, settings, calibration)}
+    result = {"prompts": records, "summary": summarize(records, eps, settings, calibration)}
+    if captured is not None:
+        result["coverage"] = coverage(sent)
+        apply_batch_verdict(result["summary"], result["coverage"])
+    return result
+
+
+def apply_batch_verdict(summary, coverage):
+    """B1-batch §5 in place: B1.md's verdict moves to `b1_verdict`, and `verdict` becomes the
+    batch verdict (validity, then correctness, then trace coverage), lower-cased like B1.md's."""
+    from scripts.b1_batch_coverage import verdict
+
+    batch = verdict(summary, coverage)
+    summary["b1_verdict"] = summary["verdict"]
+    summary["verdict"] = batch["verdict"].lower()
+    summary["batch_reasons"] = batch["reasons"]
+    return summary
 
 
 def evidence_problems(eps, settings, calibration):
