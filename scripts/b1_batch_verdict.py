@@ -15,7 +15,6 @@ kills the batch-path EOS mutants (B1-batch §6 (b), the CPU EOS fallback).
 import argparse
 import hashlib
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -70,6 +69,11 @@ def mutant_problems(text, measured_commit, same_code=None):
     """Why a run_mutants.sh log cannot stand as this attempt's mutation evidence."""
     same_code = same_code or (lambda a, b: trees(a) is not None and trees(a) == trees(b))
     problems = []
+    # One run per log, ending in its score: a concatenated or truncated log (a retry that died
+    # before printing anything, say) cannot pass off an earlier run's evidence as this one's.
+    if len(RUN_START.findall(text)) != 1 or len(SCORE.findall(text)) != 1 \
+            or not SCORE.fullmatch(text.strip().splitlines()[-1] if text.strip() else ""):
+        problems.append("the mutants log is not exactly one complete run ending in its score")
     text = last_run(text)
     baseline = BASELINE.findall(text)
     if not baseline:
@@ -160,10 +164,13 @@ def main(argv=None):
     # may be absent, and the attempt still gets its INVALID verdict with the recorded reasons.
     summary = read_or_empty(args.run_dir / "summary.json")
     b1 = read_or_empty(args.run_dir / "b1.json")
-    text = args.mutants_log.read_text(encoding="utf-8")
+    try:
+        text = args.mutants_log.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        text = f"(unreadable: {error})"  # still INVALID: no score, no baseline, no kills
     inputs = {name: file_sha256(args.run_dir / name) for name in ("b1.json", "summary.json")
               if (args.run_dir / name).exists()}
-    shutil.copyfile(args.mutants_log, args.run_dir / "mutants.log")
+    (args.run_dir / "mutants.log").write_text(text, encoding="utf-8")
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)

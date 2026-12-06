@@ -186,9 +186,12 @@ def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
     # A concatenated log: only the last run (the one naming the measured commit) counts.
     survived = "".join(f"SURVIVED tests/mutants/{m}.patch\n" for m in final.EOS_MUTANTS)
     two = f"{log}Baseline {'b' * 40}\n{survived}Mutation score: 23/26\n"
-    assert len(final.mutant_problems(two, "b" * 40, same)) == 3
+    problems = final.mutant_problems(two, "b" * 40, same)
+    assert len(problems) == 4 and "exactly one complete run" in problems[0]
     assert final.mutation_score(two) == (23, 26)
     assert final.mutation_score(f"{log}Baseline {'b' * 40}\n") is None
+    # A retry that died before printing anything, appended to a good run.
+    assert final.mutant_problems(f"{log}Traceback ... OSError\n", "b" * 40, same)
     # A retry whose baseline failed has no score or kills of its own to borrow.
     retry = f"{log}INVALID baseline: worktree add failed\n"
     assert final.mutant_problems(retry, "b" * 40, same)
@@ -213,3 +216,7 @@ def test_finalizer_gives_a_skipped_workload_its_invalid_verdict(tmp_path):
     final.main([str(tmp_path), "--mutants-log", str(log)])
     v = support.read_json(tmp_path / "verdict.json")
     assert v["verdict"] == "INVALID" and "measurement: start: AC offline" in v["reasons"]
+    # No mutants log at all: still a verdict.
+    (tmp_path / "verdict.json").unlink()
+    final.main([str(tmp_path), "--mutants-log", str(tmp_path / "absent.log")])
+    assert support.read_json(tmp_path / "verdict.json")["verdict"] == "INVALID"
