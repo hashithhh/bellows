@@ -1,8 +1,8 @@
 # B1 at batch > 1 (step 3.4) — REGISTERED 2026-12-06
 
-Status: **registered** (step 3.0). Written by the Integrator (Phase 3 thread). `docs/prereg/B1.md`
-says Phase 3 "adds its own concurrency list in its own pre-registration": this is that file. D1–D4
-(§7) are resolved as recommended on Hashith's standing instruction for Phase 3, **an inference, not a per-item yes**,
+Status: **registered** (step 3.0). Written by the Integrator (Phase 3 thread), revised after an adversarial review of `3222a36` (CHANGES, 9 items, all taken). `docs/prereg/B1.md` says
+Phase 3 "adds its own concurrency list in its own pre-registration": this is that file. D1–D4
+(§8) are resolved as recommended on Hashith's standing instruction for Phase 3: **an inference, not a per-item yes**,
 as for B3 and B9. D5 is a gate rule and is **not** inferred: it waits for Hashith (§6). The commit
 on `main` that carries this header is the registration; changes need a dated amendment.
 
@@ -11,98 +11,128 @@ number is valid (ADR-003).
 
 ## 1. What stays exactly as B1.md
 
-Everything in B1.md §2–§9 and its 2026-12-06 amendment applies unchanged unless a line below says
-otherwise: pinned model, weights, tokenizer, the 39 gate prompts (`docs/prereg/b1/gate.jsonl`,
-sha256 `7d79092…2a2621`), 128 new tokens, greedy with lowest-id ties, parties E, R and O, the
-prefix-conditioned procedure (§4), both tiers (§5) with ε = 1.9 for bf16, the arithmetic policy
-D7 (`math` for fp32, `mem_efficient` for bf16), malformed-output rules, EOS and length rules (§8),
-the result record (§9) and the retry rule (§11). R and O stay batch 1 and know nothing of the
-schedule: they judge each stream on its own prefix, so a stream is correct or not regardless of
-which batch produced it.
+Everything in B1.md §2–§9 applies unchanged unless a line below says otherwise: pinned model,
+weights, tokenizer, the 39 gate prompts (`docs/prereg/b1/gate.jsonl`, sha256 `7d79092…2a2621`),
+128 new tokens, greedy with lowest-id ties, parties E, R and O, the prefix-conditioned procedure
+(§4), both tiers (§5) with ε = 1.9 for bf16, the arithmetic policy D7 (`math` for fp32,
+`mem_efficient` for bf16), malformed-output and wrong-count failures (§3, §8), the EOS rules (§8),
+the result record (§9) and the retry rule (§11). B1.md's 2026-12-06 amendment (ADR-017) does not
+apply: it covers prefix-cache hits, and prefix caching is off here. R and O stay batch 1 and know
+nothing of the schedule: they judge each stream on its own prefix.
 
 Only **E** changes: the engine serves the gate requests **concurrently** through the Phase 3
-scheduler (continuous batching, one mixed prefill + decode step per forward, ADR-014; preemption
-by recompute, ADR-013). Prefix caching is **off** in every run here; a later performance number
-with prefix caching on needs its own batched B1 run first.
+scheduler (`src/bellows/scheduler.py`: continuous batching, one mixed prefill + decode forward per
+step, ADR-014; on-demand blocks; preemption by recompute, ADR-013), max batch 16 sequences, 16-token
+blocks (ADR-011), prefill token budget 2,048 per step. Prefix caching is **off** in every run here;
+a later performance number with prefix caching on needs its own batched B1 run first.
 
 ## 2. Requests
 
 Per prompt, B1.md §8 sends two streams: `ignore_eos=true` then `ignore_eos=false`. Here that is
-**78 requests** in a fixed order: gate-00 true, gate-00 false, gate-01 true, … gate-38 false.
-Every request is a separate HTTP stream to the same server process; nothing is resent.
+**78 requests** in a fixed order: gate-00 true, gate-00 false, gate-01 true, … gate-38 false, each
+a separate HTTP stream to the same server process, nothing resent. The engine numbers requests in
+the order its thread takes them from the inbox; that number is the arrival order the scheduler
+uses, and it is recorded per request.
 
-## 3. Runs (D1, D2)
+## 3. Runs (D1)
 
-Each tier (strict fp32, bf16) runs both workloads below: **four gate runs**. All use max batch 16
-sequences and a 16-token block (ADR-011).
+Each tier (strict fp32, bf16) runs both workloads: **four gate runs**.
 
-| Run | Pool | Sending | What it must exercise |
+| Run | Pool | Sending | Intended exercise |
 |---|---|---|---|
-| **G1 staggered** | 256 blocks (4,096 tokens) | request k+1 is sent when request k's first token event arrives | joins mid-flight, mixed prefill + decode steps, no preemption |
-| **G2 pressure** | 64 blocks (1,024 tokens) | all 78 sent at once, in order, from one client with 78 concurrent streams | a full batch of 16, preemption and recompute |
+| **G1 staggered** | 320 blocks (5,120 tokens) | request k+1 is sent when the client has read request k's first token event | joins mid-flight and mixed prefill + decode forwards, without preemption |
+| **G2 pressure** | 64 blocks (1,024 tokens) | all 78 sent at once, in order, from one client with 78 concurrent streams | full batches of 16 and preemption with recompute |
 
-Why these numbers (computed from the gate prompts with the pinned tokenizer, 2026-12-06): prompt
-lengths are 1–302 tokens; a finished stream holds 9–27 blocks. Any 16 streams together need at
-most 217 blocks, so G1's 256 can never run out and G1 cannot preempt. In G2 the first 16 requests
-(gate-00…07) each need one block to start and nine at the end: 16 × 9 = 144 > 64, so G2 **must**
-preempt. The largest single stream (27 blocks) fits the 64-block pool alone, so every request can
-finish. G1's send rule guarantees each request after the first arrives while the one before it is
-running (it has one token of 128), so every later request joins mid-flight and its prefill step
-also decodes at least one other sequence.
+Arithmetic from the gate prompts and the pinned tokenizer (2026-12-06). A stream's KV holds at most
+prompt + 127 tokens (the last generated token is never fed back): 8–27 blocks per stream. Each
+prompt has two streams, so any 16 streams hold at most 2 × (27 + 18 + 18 + 17 + 17 + 17 + 14 + 12)
+= **280 blocks**: G1's 320 can never run out, so G1 cannot preempt. Any 16 streams hold at least
+**142 blocks** at the end, more than G2's 64, and the largest single stream (27 blocks) fits 64
+alone. HTTP timing decides the exact schedule in both runs, so every coverage requirement in §4 is
+checked on the **recorded** engine trace, not assumed from the send rule.
 
-## 4. Coverage record and requirements (D3)
+## 4. Engine trace and coverage requirements (D3)
 
-The engine records every step: step number, the request ids prefilled and decoded in it, tokens
-fed, free blocks after it, and every preemption (victim, its tokens so far, the step) and resume.
-The record is written with the result. A run is **invalid** (not failed) if it misses its
-requirement, because then the claim was not tested:
+The engine writes a trace with the result. Per forward: step number; for each row block, the
+request, its kind (`prefill`, `resume`, `decode`) and tokens fed; free blocks after. Per
+preemption: the victim, how many tokens it had streamed, the blocks it released and the step.
+Per resume: the forward that recomputed it, with tokens fed = its prompt + the tokens it had
+streamed, and the first token streamed after it (which B1 judges like every other token). Per
+scheduling decision: queue head, running requests and their lengths, free blocks, prefill budget
+left, and whether admission stopped and why (`batch_full`, `budget`, `blocks`, `preempted`).
 
-- G1: at least one step with ≥ 2 sequences; at least one step that prefills one request while
-  decoding another; zero preemptions (a preemption in G1 means the arithmetic of §3 or the
-  scheduler is wrong: invalid and investigated, not retried).
-- G2: at least one step with 16 sequences; at least one preemption, and every preempted request
-  resumed and finished.
-- Both: every request finished with 128 tokens (`ignore_eos=true`) or per §8 (`ignore_eos=false`).
+Coverage, checked by script on the trace:
 
-## 5. Pass
+- **G1:** at least one forward with ≥ 2 requests; at least one forward that prefills one request
+  while decoding another; at least 30 requests that joined while another was running (the send
+  rule makes all 77 likely; 30 is the floor that counts); **zero preemptions**.
+- **G2:** at least one forward with 16 requests; at least one preemption of a request that had
+  already streamed ≥ 1 token, whose blocks were released, whose resume forward fed exactly prompt +
+  streamed tokens, and which then finished.
+- **Both:** every request ended with `Done`.
 
-A run passes when B1.md's verdict for its tier passes on all 78 streams (§5 strict: zero
-divergences for E-by-R, E-by-O, R-by-O; bf16: no divergence at or above ε against either judge)
-and §4 is met. **3.4 passes when all four runs pass.** No B5 number (bf16) counts before both
-bf16 runs pass; no strict-tier result licenses a bf16 number (B1.md §5).
+## 5. Verdict (D3)
+
+Correctness failures are never downgraded by missing coverage.
+
+| Condition | Verdict |
+|---|---|
+| Any B1.md failure on any stream (divergence in strict, divergence ≥ ε in bf16 against R or O, R-by-O divergence in either tier, malformed stream, wrong token count, non-finite R logit, §8 EOS rule) | **FAIL**, whatever the coverage |
+| No failure, but a §4 coverage requirement missed (including any preemption in G1) | **INVALID**: the claim was not tested. Investigated before any new attempt (B1.md §11 retry rule) |
+| Environment invalid (B1.md §9, D7 read-backs, power, lock) | **INVALID** |
+| None of the above | **PASS** |
+
+**3.4 passes when all four runs pass.** No B5 number (bf16) counts before both bf16 runs pass; a
+strict pass licenses no bf16 number (B1.md §5).
 
 ## 6. Known risk, stated before any code: §8 identity across batches (D5, Hashith's)
 
-B1.md §8 requires a prompt's `ignore_eos=false` stream to equal its `ignore_eos=true` stream up
-to the first EOS. With batching, the two streams run in different batches, so their arithmetic
-differs (different matmul row counts, and in G2 a recompute prefill instead of step-by-step
-decode). In fp32 that should stay below any token flip; Phase 1 E and R already differ this way
-and agreed on 4,992 of 4,992 steps. In **bf16** it may flip a near-tie, exactly the failure ADR-017
-handled for prefix-cache streams, and ADR-008 names batch-size rounding as the reason bf16 has an
-allowance at all.
+B1.md §8 requires a prompt's `ignore_eos=false` stream to equal its `ignore_eos=true` stream up to
+the first EOS (or all 128 tokens). Batched, the two streams run in different batches, with
+different matmul row counts, and in G2 possibly a recompute prefill instead of step-by-step
+decode. In fp32 that should stay below any token flip (Phase 1's E and R already differ this way
+and agreed on 4,992 of 4,992 steps). In **bf16** it may flip a near-tie: the failure ADR-017
+handled for prefix-cache streams, and the batch-size rounding ADR-008 gives as the reason bf16 has
+an allowance at all.
 
-**Proposed ADR-018 (not accepted, Hashith decides):** in the bf16 tier at batch > 1, §8's
-identity clause is replaced as ADR-017 replaced it for warm streams: the `ignore_eos=false` stream
-is judged by R and O like any stream (same ε) and must stop at its own first EOS or stream all 128
-tokens. Strict fp32 keeps §8 unchanged. **Until Hashith says yes, B1.md §8 applies as written**,
-and a bf16 run that fails only §8 is recorded as FAIL, with `b1_warm_judge.py` output kept beside
-it as evidence. Nothing is loosened by this file.
+**Proposed ADR-018 (not accepted, Hashith decides):** bf16 tier, batch > 1: §8's identity clause is
+replaced as ADR-017 replaced it for warm streams. The `ignore_eos=false` stream is judged by R and
+O like any stream (same ε) and must stop at its own first EOS with `eos`, or stream 128 tokens with
+`length`. Strict fp32 keeps §8 unchanged.
 
-## 7. Sign-off list
+Rules that hold whatever he decides:
+- Each attempt records the sha of the B1 rules in force when it starts (this file, plus an
+  amendment if one exists then). Its verdict is computed under those rules and never re-scored
+  under a later decision.
+- Until an amendment lands, B1.md §8 applies as written. A bf16 run that fails only §8 is
+  recorded as **FAIL**. As evidence, the `ignore_eos=false` streams are scored by R and O with a
+  cache-off variant of `scripts/b1_warm_judge.py` (the current script requires prefix hits),
+  committed before the first bf16 attempt.
+- EOS coverage: if R reaches no EOS on the gate (as in every earlier GPU run), the EOS claim rests
+  on the CPU fallback of B1.md §8, which must then drive EOS through the **batch** engine and
+  server, with the EOS mutants applied to the batch path and killed. Otherwise no EOS claim.
+
+## 7. B5's use of this gate
+
+B5 runs the same scheduler with a 256-block pool and 512–576-token contexts, beyond G2's 64 blocks
+and 430-token contexts. B5.md therefore adds its own stream check (B5.md §1). This gate alone does
+not cover B5's configuration.
+
+## 8. Sign-off list
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Workloads | G1 staggered (256 blocks) and G2 pressure (64 blocks), both tiers |
-| D2 | Max batch | 16 sequences (scheduler constants, proposed ADR-019) |
-| D3 | Coverage | §4 requirements; a run that misses them is invalid, not passed |
+| D1 | Workloads | G1 staggered (320 blocks) and G2 pressure (64 blocks), both tiers |
+| D2 | Scheduler settings | max batch 16, prefill budget 2,048, strict FCFS, newest-arrival victim (proposed ADR-019) |
+| D3 | Coverage and verdict | §4 on the recorded trace; §5 table |
 | D4 | Prefix cache | Off in Phase 3 gate runs |
-| D5 | bf16 §8 across batches | Proposed ADR-018 above — **waits for Hashith** |
+| D5 | bf16 §8 across batches | Proposed ADR-018 — **waits for Hashith** |
 
 D1–D4: resolved as recommended by inference (header). D5: open.
 
-## 8. Not covered
+## 9. Not covered
 
 Sampling; prefix caching with batching; max batch above 16; contexts above 302 + 128 tokens;
 timing (B2, B4, B5 own that). The ε calibration covered batches of 1, 4 and 16 left-padded in
-transformers, not Bellows' packed batches; ε is still the registered number (B1.md §6), and a
-bf16 failure at a margin near ε is reported with its margin, not reinterpreted.
+transformers, not Bellows' packed batches; ε stays the registered number (B1.md §6), and a bf16
+failure at a margin near ε is reported with its margin, not reinterpreted.
