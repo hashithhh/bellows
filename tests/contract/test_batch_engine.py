@@ -290,15 +290,28 @@ def test_b11_dead_worker_answers_everyone_and_closes(lively, lively_cases, monke
         eng.stop()
 
 
-def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases):
+def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases, monkeypatch):
     """While a sequence runs, a producer refills the inbox as fast as the worker drains it. The
-    worker must still run the next step after taking only what was queued when its turn began:
-    with an unbounded drain it would take all 200 refills before the running sequence moves."""
+    worker must still run its next step after taking only what was queued when its turn began:
+    with an unbounded drain it would take all 200 refills first. The worker is held inside its
+    first step while the refill and its trigger are installed, so the order is deterministic."""
     eng = make(lively, 64, max_batch=1)
     prompt = lively_cases[0][0]
+    entered, release = threading.Event(), threading.Event()
+    real_step = eng._step
+    calls = {"n": 0}
+
+    def gated():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            entered.set()
+            release.wait(TIMEOUT)
+        real_step()
+
+    monkeypatch.setattr(eng, "_step", gated)
     try:
         first = eng.submit(prompt, STEPS, ignore_eos=True)
-        assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)  # running now
+        assert entered.wait(TIMEOUT)          # the worker took `first` and is about to step
         extra = {"left": 200}
         inbox = eng._inbox
         real_get = inbox.get_nowait
@@ -313,10 +326,13 @@ def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases
             return item
 
         inbox.get_nowait = refilling
-        eng.submit(prompt, 1, ignore_eos=True)       # sets the refills going
-        assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)
+        eng.submit(prompt, 1, ignore_eos=True)       # queued while the worker is held
+        release.set()
+        for _ in range(2):                           # its first step, then the step after a drain
+            assert isinstance(first.events.get(timeout=TIMEOUT), engine_mod.Token)
         assert extra["left"] > 150, "the worker drained the busy inbox before stepping"
     finally:
+        release.set()
         eng.stop()
 
 
@@ -337,3 +353,13 @@ def test_b13_trace_times_mark_preemption_and_forward_call(lively, lively_cases):
         assert all(d["t_ns"] <= f for d, f in zip(decisions, forward_t.values()))
     finally:
         eng.stop()
+
+
+def test_b14_changing_the_returned_id_cannot_duplicate_done(lively, lively_cases):
+    eng = make(lively, 64)
+    req = eng.submit(lively_cases[0][0], 2, ignore_eos=True)
+    req.id = 12345
+    _, done = drain(req)
+    eng.stop()
+    time.sleep(0.05)
+    assert done.reason == "length" and req.events.empty()

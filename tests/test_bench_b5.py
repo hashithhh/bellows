@@ -157,3 +157,62 @@ def test_client_holds_the_stream_to_the_server_contract():
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_failed_warmup_is_not_bounded():
+    n = b5.WARMUP + b5.N
+    cohorts = [cohort_record(c, True) for c in range(n)]
+    cohorts[0]["analysis"]["failures"] = ["47 client records"]
+    assert b5.judge_campaign({"cohorts": cohorts}, passing)["verdict"] == "FAIL"
+
+
+def test_finalize_needs_a_valid_measurement(tmp_path):
+    from scripts import b1_run_support as support
+
+    support.write_json(tmp_path / "b5.json", {"verdict": "BOUNDED ON THIS WORKLOAD",
+                                              "provisional": True, "problems": [],
+                                              "failures": []})
+    support.write_json(tmp_path / "summary.json", {"invalid_reasons": ["end: power"],
+                                                   "git_sha": "c", "git_dirty": False})
+    assert b5.finalize(tmp_path)["verdict"] == "INVALID"
+    (tmp_path / "summary.json").unlink()
+    (tmp_path / "verdict.json").unlink()
+    support.write_json(tmp_path / "summary.json", {"invalid_reasons": [], "git_sha": "c",
+                                                   "git_dirty": False})
+    assert b5.finalize(tmp_path)["verdict"] == "BOUNDED ON THIS WORKLOAD"
+
+
+def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
+    """A PASS verdict.json from another attempt, an invalid measurement or a wrong pool beside it
+    does not satisfy B5 §1."""
+    import subprocess
+
+    from scripts import b1_gpu
+    from scripts import b1_run_support as support
+
+    monkeypatch.setattr(b1_gpu, "input_problems", lambda _: [])
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+    def attempt(name, run, sending, blocks, verdict_sha=head, invalid=()):
+        d = tmp_path / name
+        d.mkdir()
+        support.write_json(d / "verdict.json", {"verdict": "PASS", "coverage_run": run,
+                                                "git_sha": verdict_sha})
+        support.write_json(d / "b1.json", {
+            "tier": "bf16", "e_backend": "mem_efficient",
+            "batch": {"sending": sending, "max_batch": 16, "token_budget": 2048},
+            "kv_cache": {"blocks": blocks, "block_size": 16, "prefix_cache": False}})
+        support.write_json(d / "summary.json", {"git_sha": head, "git_dirty": False,
+                                                "invalid_reasons": list(invalid)})
+        return d
+
+    root = b5.Path(b5.__file__).resolve().parents[1]
+    g1, g2 = attempt("g1", "G1", "staggered", 320), attempt("g2", "G2", "all", 64)
+    assert b5.precondition_problems(root, "m", g1, g2) == []
+    stale = attempt("stale", "G2", "all", 64, verdict_sha="0" * 40)
+    assert b5.precondition_problems(root, "m", g1, stale)
+    invalid = attempt("invalid", "G2", "all", 64, invalid=["power"])
+    assert b5.precondition_problems(root, "m", g1, invalid)
+    tiny = attempt("tiny", "G2", "all", 1)
+    assert b5.precondition_problems(root, "m", g1, tiny)

@@ -82,6 +82,18 @@ def test_tampered_resume_is_caught(pressure):
     out = next(t for t in bad if t["ev"] == "tokens" and t["step"] == e["step"])
     out["out"] = [x for x in out["out"] if x[0] != a]
     assert not exact(bad, sent)
+    # preempt -> resume without a token -> preempt again -> resume with a token: the first
+    # silent resume must not be hidden by the second.
+    bad = copy.deepcopy(trace)
+    e = next(e for e in bad if resumed(e))
+    a = next(row[0] for row in e["rows"] if row[1] == "resume")
+    out = next(t for t in bad if t["ev"] == "tokens" and t["step"] == e["step"])
+    out["out"] = [x for x in out["out"] if x[0] != a]
+    i = bad.index(out)
+    again = {"ev": "preempt", "t_ns": 0, "step": e["step"] + 1, "arrival": a, "streamed": 1,
+             "generated": [0], "released": 1}
+    assert any("before its resume" in p["why"]
+               for p in cov.resume_problems(bad[:i + 1] + [again] + bad[i + 1:]))
     # A preemption record whose tokens differ from what was streamed.
     bad = copy.deepcopy(trace)
     p = next(e for e in bad if e["ev"] == "preempt")
@@ -131,15 +143,38 @@ def test_verdict_table():
 def test_final_verdict_needs_validity_rules_and_mutation_score():
     from scripts import b1_batch_verdict as final
 
-    b1 = {"batch_verdict": {"verdict": "PASS", "reasons": []}, "coverage": {"run": "G2"},
-          "batch": {"rules_sha": "a", "rules_sha_at_end": "a"}}
-    ok = {"invalid_reasons": []}
-    assert final.combine(b1, ok, (27, 27))["verdict"] == "PASS"
-    assert final.combine(b1, {"invalid_reasons": ["power"]}, (27, 27))["verdict"] == "INVALID"
+    b1 = {"batch_verdict": {"verdict": "PASS", "reasons": [], "provisional": True},
+          "coverage": {"run": "G2"}, "batch": {"rules_sha": "a", "rules_sha_at_end": "a"}}
+    ok = {"invalid_reasons": [], "git_sha": "c" * 40, "git_dirty": False}
+    assert final.combine(b1, ok, (26, 26))["verdict"] == "PASS"
+    for bad in ({"invalid_reasons": ["power"], "git_sha": "c", "git_dirty": False}, {},
+                dict(ok, git_dirty=True), dict(ok, git_sha=None)):
+        assert final.combine(b1, bad, (26, 26))["verdict"] == "INVALID", bad
     assert final.combine(b1, ok, None)["verdict"] == "INVALID"
-    moved = dict(b1, batch={"rules_sha": "a", "rules_sha_at_end": "b"})
-    assert final.combine(moved, ok, (27, 27))["verdict"] == "INVALID"
-    failed = dict(b1, batch_verdict={"verdict": "FAIL", "reasons": ["fail: x"]})
-    v = final.combine(failed, {"invalid_reasons": ["power"]}, (27, 27))
+    for batch in ({"rules_sha": "a", "rules_sha_at_end": "b"}, {}):
+        assert final.combine(dict(b1, batch=batch), ok, (26, 26))["verdict"] == "INVALID"
+    assert final.combine(b1, ok, (26, 26), mutants=["x"])["verdict"] == "INVALID"
+    failed = dict(b1, batch_verdict={"verdict": "FAIL", "reasons": ["fail: x"],
+                                     "provisional": True})
+    v = final.combine(failed, dict(ok, invalid_reasons=["power"]), (26, 26))
     assert v["verdict"] == "INVALID" and "fail: x" in v["reasons"]
     assert final.mutation_score("x\nMutation score: 3/4\nMutation score: 26/27\n") == (26, 27)
+
+
+def test_mutation_evidence_must_be_the_measured_code_and_kill_the_eos_mutants():
+    from scripts import b1_batch_verdict as final
+
+    killed = "".join(f"KILLED tests/mutants/{m}.patch: t\n" for m in final.EOS_MUTANTS)
+    log = f"Baseline {'a' * 40}\n{killed}Mutation score: 26/26\n"
+    same = lambda a, b: True  # noqa: E731
+    assert final.mutant_problems(log, "b" * 40, same) == []
+    assert final.mutant_problems(log, "b" * 40, lambda a, b: False)
+    assert final.mutant_problems(log.replace("Baseline", "Base"), "b" * 40, same)
+    assert final.mutant_problems(log.replace("KILLED tests/mutants/24", "SURVIVED x"), "b" * 40,
+                                 same)
+    # A real commit pair: HEAD's code equals HEAD's.
+    import subprocess
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    assert final.mutant_problems(log.replace("a" * 40, head), head) == []

@@ -55,6 +55,7 @@ class BatchEngine:
         self._open = False
         # Every accepted request until its Done is sent, whichever list it is in (or none, between
         # inbox and scheduler): a crashed worker answers each of them (guarded by _lock).
+        # Keyed by object identity, which the caller cannot change (request.id it can).
         self._unanswered: dict[int, BatchRequest] = {}
 
     def start(self) -> None:
@@ -102,7 +103,7 @@ class BatchEngine:
                                    t_ns / 1e9, t_submit_ns=t_ns)
             # The worker gets its own copy of everything validated above: the caller may change
             # the returned request without bypassing the checks.
-            self._unanswered[request.id] = request
+            self._unanswered[id(request)] = request
             self._inbox.put((request, tuple(prompt), int(max_new_tokens), bool(ignore_eos)))
         return request
 
@@ -115,7 +116,7 @@ class BatchEngine:
 
     def _answer(self, request: BatchRequest, done: Done) -> None:
         with self._lock:
-            self._unanswered.pop(request.id, None)
+            self._unanswered.pop(id(request), None)
         request.events.put(done)
 
     def _take(self, item) -> bool:

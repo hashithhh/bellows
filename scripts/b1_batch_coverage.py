@@ -33,6 +33,10 @@ def resume_problems(trace):
             a = e["arrival"]
             if a in pending:
                 bad.append({"arrival": a, "why": "preempted again first"})
+            if a in awaiting:
+                bad.append({"arrival": a, "why": "preempted again before its resume forward "
+                                                 "streamed a token"})
+                del awaiting[a]
             if e.get("released", 0) < 1 or e["streamed"] < 1:
                 bad.append({"arrival": a, "why": "no blocks or no tokens"})
             if e["generated"] != emitted.get(a) or e["streamed"] != len(e["generated"]):

@@ -79,7 +79,7 @@ async def cohort(base_url, harness):
         records = []
         for k in range(REQUESTS_PER_CLIENT):
             records.append(await one_request(base_url, c, k, harness))
-            if not records[-1]["valid"]:
+            if not records[-1]["valid"] or records[-1]["prompt_ids_ok"] is not True:
                 break  # §3: a client sends its next request only after a valid EOF
         return records
 
@@ -228,6 +228,9 @@ def party_entry(arguments):
             if not result["preemption_exercised"]:
                 stopped = f"cohort {c} exercised no preemption (§3)"
                 break  # §3: the policy went untested; stop the campaign
+            if result["failures"] or not result["prompt_ids_ok"]:
+                stopped = f"cohort {c} had a failed request or a partial cohort"
+                break  # a failed request stops the campaign, warm-up included
     finally:
         server.should_exit = True
         thread.join(30)
@@ -345,7 +348,12 @@ def precondition_problems(root, model_dir, g1, g2):
         except (OSError, ValueError) as error:
             problems.append(f"{name}: no readable result in {run_dir}: {error}")
             continue
+        from scripts.b1_gpu import BATCH_POOLS
+
         want = {"verdict": ("PASS", verdict.get("verdict")),
+                "same attempt": (summary.get("git_sha"), verdict.get("git_sha")),
+                "measurement valid": ([], summary.get("invalid_reasons")),
+                "pool": (BATCH_POOLS[sending], (b1.get("kv_cache") or {}).get("blocks")),
                 "run": (name, verdict.get("coverage_run")),
                 "tier": ("bf16", b1.get("tier")),
                 "backend": ("mem_efficient", b1.get("e_backend")),
@@ -405,18 +413,46 @@ def judge_campaign(record, check_streams):
         problems.append(f"cohorts {unexercised} exercised no preemption (§3)")
     if not all(c["analysis"]["prompt_ids_ok"] for c in cohorts):
         problems.append("returned prompt_token_ids differ from the pinned ids (§4)")
-    failures = [f for c in measured for f in c["analysis"]["failures"]]
+    # Warm-up failures count too: a broken request is a broken request.
+    failures = [f"cohort {c['cohort']}: {f}" for c in cohorts for f in c["analysis"]["failures"]]
     check = check_streams(cohorts)
     verdict = ("INVALID" if problems else "FAIL" if failures or not check["pass"]
                else "BOUNDED ON THIS WORKLOAD")
-    return {"verdict": verdict, "problems": problems, "failures": failures[:50],
+    # Provisional until `finalize` adds the measurement wrapper's validity record.
+    return {"verdict": verdict, "provisional": True, "problems": problems, "failures": failures[:50],
             "stream_check": check,
             "cohort_max_wait_ms": [c["analysis"]["max_wait_ms"] for c in measured],
             "preemptions": [c["analysis"]["preemptions"] for c in cohorts],
             "longest": [c["analysis"]["longest"] for c in measured]}
 
 
+def finalize(run_dir):
+    """B5's verdict once the measurement wrapper has written summary.json: an invalid measurement
+    record makes the run INVALID whatever the workload found. Writes verdict.json."""
+    from scripts import b1_run_support as support
+
+    b5 = support.read_json(run_dir / "b5.json")
+    summary = support.read_json(run_dir / "summary.json")
+    invalid = []
+    if summary.get("invalid_reasons") != [] or not summary.get("git_sha"):
+        invalid.append("no valid measurement record (summary.json invalid or incomplete)")
+    invalid += [f"measurement: {r}" for r in summary.get("invalid_reasons") or []]
+    if summary.get("git_dirty") is not False:
+        invalid.append("the measured tree was dirty or not recorded")
+    if not b5.get("provisional"):
+        invalid.append("b5.json has no provisional verdict")
+    result = {"verdict": "INVALID" if invalid else b5["verdict"],
+              "reasons": invalid + b5.get("problems", []) + b5.get("failures", []),
+              "provisional": b5.get("verdict"), "git_sha": summary.get("git_sha")}
+    support.write_json(run_dir / "verdict.json", result)
+    return result
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["finalize"]:
+        print(json.dumps(finalize(Path(argv[1])), indent=1))
+        return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", type=Path, required=True)
     parser.add_argument("--g1", type=Path, required=True,
