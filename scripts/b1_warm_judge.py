@@ -19,6 +19,7 @@ its output is evidence for that decision, not a B1 result.
 import argparse
 import base64
 import hashlib
+from importlib import metadata
 import subprocess
 import json
 from pathlib import Path
@@ -103,8 +104,9 @@ def main(argv=None):
     # ran in a different batch rather than on cached blocks; the judging is the same.
     if not (run.get("kv_cache", {}).get("prefix_cache") or run.get("batch")):
         raise ValueError(f"{args.run_dir} is neither a prefix-cache run nor a batch run")
-    captures = {(c["prompt"], c["ignore_eos"]): c
-                for c in json.loads((args.run_dir / "captures.json").read_text())}
+    # One read: the bytes hashed below are the bytes judged.
+    raw = (args.run_dir / "captures.json").read_bytes()
+    captures = {(c["prompt"], c["ignore_eos"]): c for c in json.loads(raw)}
     codec = gpu.Codec(args.model_dir)
     prompts = [(r["id"], r["prompt"]) for r in map(json.loads, gpu.GATE.read_text().splitlines())]
     cases = []
@@ -137,8 +139,10 @@ def main(argv=None):
     # Binds the judgment to this attempt's recorded bytes, whatever path it is read from later.
     result.update(code)
     result["input_problems"] = gpu.input_problems(args.model_dir)
-    result["captures_sha256"] = hashlib.sha256((args.run_dir / "captures.json").read_bytes()
-                                               ).hexdigest()
+    result["captures_sha256"] = hashlib.sha256(raw).hexdigest()
+    # B1.md §2 pins the software; the parties run on this interpreter.
+    result["packages"] = {name: metadata.version(name)
+                          for name in ("torch", "transformers", "tokenizers")}
     support.write_json(out / "warm.json", result)
     print(json.dumps(result["summary"], indent=1))
     return 0 if result["summary"]["verdict"] == "pass" else 1

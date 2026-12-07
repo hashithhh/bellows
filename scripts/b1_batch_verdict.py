@@ -154,7 +154,11 @@ def adr018_in_force(rules_sha, root=ROOT):
     return bool(ADR018_HEADING.search(text))
 
 
-def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None):
+# B1.md §2: the software pinned at registration (torch is checked against the attempt's own).
+PINNED_PACKAGES = {"transformers": "5.26.0", "tokenizers": "0.23.3"}
+
+
+def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, torch=None):
     """Why a scripts/b1_warm_judge.py result cannot stand as this attempt's judgment of its
     ignore_eos=false streams (ADR-018 clause 2). Returns (invalid, failing)."""
     if judge is None:
@@ -171,6 +175,9 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None):
             or judge.get("git_dirty") is not False:
         invalid.append(f"the stream judge ran on {judge.get('git_sha')!r} (dirty "
                        f"{judge.get('git_dirty')!r}), not the measured commit {measured_commit!r}")
+    want = {**PINNED_PACKAGES, "torch": torch}
+    if torch is None or judge.get("packages") != want:
+        invalid.append(f"the stream judge ran on {judge.get('packages')!r}, registered {want!r}")
     if judge.get("input_problems") != []:
         invalid.append(f"the stream judge's model or gate inputs: {judge.get('input_problems')!r}")
     if "o_nonfinite" not in summary or summary["o_nonfinite"]:
@@ -180,7 +187,7 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None):
     return invalid, failing
 
 
-def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None):
+def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch=None):
     """ADR-018 (bf16, batch > 1), applied over §5: B1.md §8's identity clause gives way to the
     judge of every ignore_eos=false stream by R and O. Order: INVALID (the measurement or the
     attempt, then the judge itself); FAIL (any other failure, or the judge fails a stream);
@@ -192,7 +199,7 @@ def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None):
         return result
     invalid, failing = eos_judge_problems(judge, captures_sha256,
                                           (b1.get("summary") or {}).get("epsilon"),
-                                          measured_commit)
+                                          measured_commit, torch)
     other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
     missed = [r for r in reasons if r.startswith("coverage missed")]
     replaced = [r for r in reasons if EOS_ONLY.match(r)]
@@ -281,7 +288,7 @@ def main(argv=None):
         captures = args.run_dir / "captures.json"
         result = apply_adr018(result, b1, judge,
                               file_sha256(captures) if captures.exists() else None,
-                              summary.get("git_sha"))
+                              summary.get("git_sha"), summary.get("pytorch"))
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0

@@ -241,7 +241,9 @@ def test_adr018_replaces_only_the_identity_clause():
     eos = ["fail: gate-00: EOS check failed: {'ok': False}", "fail: gate-18: EOS check failed: {}"]
     b1 = {"tier": "bf16", "summary": {"invalid": [], "epsilon": 1.9},
           "batch_verdict": {"verdict": "FAIL", "reasons": eos, "provisional": True}}
+    packages = {**final.PINNED_PACKAGES, "torch": "2.15.0+cu132"}
     good = {"captures_sha256": "c", "git_sha": "m", "git_dirty": False, "input_problems": [],
+            "packages": packages,
             "summary": {"verdict": "pass", "failing": [], "epsilon": 1.9, "o_nonfinite": []}}
     bad_stream = {**good, "summary": {**good["summary"], "verdict": "fail",
                                       "failing": ["gate-00"]}}
@@ -251,7 +253,7 @@ def test_adr018_replaces_only_the_identity_clause():
         provisional = (b1.get("batch_verdict") or {})
         result = {"verdict": "INVALID" if invalid else provisional.get("verdict"),
                   "reasons": list(provisional.get("reasons") or []), "invalid": list(invalid)}
-        return final.apply_adr018(result, b1, judge, captures, "m")["verdict"]
+        return final.apply_adr018(result, b1, judge, captures, "m", "2.15.0+cu132")["verdict"]
 
     def with_reasons(verdict, extra):
         return dict(b1, batch_verdict={"verdict": verdict, "provisional": True,
@@ -265,6 +267,8 @@ def test_adr018_replaces_only_the_identity_clause():
     assert run(judge={**good, "git_sha": "x"}) == "INVALID"      # judged with other code
     assert run(judge={**good, "git_dirty": True}) == "INVALID"
     assert run(judge={**good, "input_problems": ["model"]}) == "INVALID"
+    assert run(judge={**good, "packages": {**packages, "transformers": "5.27.0"}}) == "INVALID"
+    assert run(judge={**good, "packages": {**packages, "torch": "2.16.0+cu132"}}) == "INVALID"
     assert run(judge=broken) == "INVALID"                        # a broken oracle
     assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
     assert run(invalid=["power"]) == "INVALID"                   # the measurement first
