@@ -184,8 +184,16 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, to
         invalid.append(f"the stream judge's model or gate inputs: {judge.get('input_problems')!r}")
     if "o_nonfinite" not in summary or summary["o_nonfinite"]:
         invalid.append(f"oracle O gave non-finite logits: {summary.get('o_nonfinite')!r}")
-    failing = ([] if summary.get("verdict") == "pass" and not summary.get("failing")
-               else [f"ignore_eos=false streams fail R or O: {summary.get('failing')}"])
+    failing = []
+    if summary.get("verdict") != "pass" or summary.get("failing"):
+        rows = {r.get("prompt"): r for r in judge.get("prompts") or []}
+        for name in summary.get("failing") or ["(unnamed)"]:
+            row = rows.get(name, {})
+            why = ([row["problem"]] if row.get("problem") else []) \
+                + (["did not stop at its own first EOS (or run to length)"]
+                   if row.get("eos_ok") is False else []) \
+                + [f"fails {c}" for c in row.get("failing") or []]
+            failing.append(f"ignore_eos=false stream {name}: {'; '.join(why) or 'fails'}")
     return invalid, failing
 
 
@@ -213,15 +221,13 @@ def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch
                                           (b1.get("summary") or {}).get("epsilon"),
                                           measured_commit, torch)
     invalid = list(parties) + invalid
-    if result.get("invalid") or any(r.startswith("invalid: ") for r in reasons):
-        # An invalid measurement or attempt stays INVALID; §5 still lists every reason.
-        result["reasons"] += [f"ADR-018: {r}" for r in invalid + failing]
-        return result
     other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
     missed = [r for r in reasons if r.startswith("coverage missed")]
     replaced = [r for r in reasons if EOS_ONLY.match(r)]
     result["reasons"] = ([r for r in result["reasons"] if r not in replaced]
                          + [f"ADR-018: {r}" for r in invalid + failing])
+    if result.get("invalid") or any(r.startswith("invalid: ") for r in reasons):
+        return result  # an invalid measurement or attempt stays INVALID, with every reason
     result["verdict"] = ("INVALID" if invalid else "FAIL" if other or failing
                          else "INVALID" if missed else "PASS")
     result["adr018"] = {"identity_failures_replaced": len(replaced),

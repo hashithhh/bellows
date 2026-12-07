@@ -278,7 +278,8 @@ def test_adr018_replaces_only_the_identity_clause():
     assert run(invalid=["power"]) == "INVALID"                   # the measurement first
     kept = final.apply_adr018({"verdict": "INVALID", "reasons": [], "invalid": ["power"]}, b1,
                               bad_stream, "c", "m", "2.15.0+cu132")
-    assert any("fail R or O" in r for r in kept["reasons"])      # every reason still listed
+    assert kept["verdict"] == "INVALID" and any("gate-00" in r for r in kept["reasons"])
+    assert not any("EOS check failed" in r for r in kept["reasons"])  # the replaced clause
     passed = dict(b1, batch_verdict={"verdict": "PASS", "reasons": [], "provisional": True})
     assert run(b1=passed) == "PASS"
     assert run(b1=passed, judge=None) == "INVALID"               # a PASS needs the judge too
@@ -319,3 +320,12 @@ def test_party_packages_are_checked(tmp_path):
     support.write_json(tmp_path / "parties" / "E" / "packages.json",
                        {**final.PINNED_PACKAGES, "torch": "2.14.0"})
     assert final.party_package_problems(tmp_path)
+
+
+def test_adr018_names_why_a_stream_fails():
+    from scripts import b1_batch_verdict as final
+
+    judge = {"summary": {"verdict": "fail", "failing": ["gate-01"]},
+             "prompts": [{"prompt": "gate-01", "eos_ok": False, "failing": []}]}
+    _, failing = final.eos_judge_problems(judge, None, None)
+    assert "did not stop at its own first EOS" in failing[0]
