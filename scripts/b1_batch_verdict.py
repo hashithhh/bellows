@@ -189,10 +189,11 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, to
     return invalid, failing
 
 
-def party_package_problems(run_dir):
-    """The E, R and O parties of the attempt itself ran on B1.md §2's pinned software."""
+def party_package_problems(run_dir, parties=("E", "R", "O")):
+    """The parties (E, R and O of the attempt; R and O of the judge) ran on B1.md §2's pinned
+    software: each party records what its own interpreter imported."""
     problems = []
-    for party in ("E", "R", "O"):
+    for party in parties:
         got = read_or_empty(Path(run_dir) / "parties" / party / "packages.json")
         if got != PINNED_PACKAGES:
             problems.append(f"party {party} ran on {got or None!r}, registered {PINNED_PACKAGES!r}")
@@ -303,7 +304,9 @@ def main(argv=None):
         result = apply_adr018(result, b1, judge,
                               file_sha256(captures) if captures.exists() else None,
                               summary.get("git_sha"), summary.get("pytorch"),
-                              party_package_problems(args.run_dir))
+                              party_package_problems(args.run_dir)
+                              + ([f"judge {p}" for p in party_package_problems(
+                                  args.eos_judge.parent, ("R", "O"))] if args.eos_judge else []))
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0
