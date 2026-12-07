@@ -233,3 +233,42 @@ def test_finalizer_gives_a_skipped_workload_its_invalid_verdict(tmp_path):
     (tmp_path / "verdict.json").unlink()
     final.main([str(tmp_path), "--mutants-log", str(tmp_path / "absent.log")])
     assert support.read_json(tmp_path / "verdict.json")["verdict"] == "INVALID"
+
+
+def test_adr018_turns_only_an_eos_identity_fail_into_a_pass():
+    from scripts import b1_batch_verdict as final
+
+    eos = ["fail: gate-00: EOS check failed: {'ok': False}", "fail: gate-18: EOS check failed: {}"]
+    b1 = {"tier": "bf16", "summary": {"invalid": []},
+          "batch_verdict": {"verdict": "FAIL", "reasons": eos, "provisional": True}}
+    good = {"source_run": "/r", "summary": {"verdict": "pass", "failing": []}}
+
+    def run(b1=b1, judge=good, verdict="FAIL", run_dir="/r"):
+        return final.apply_adr018({"verdict": verdict, "reasons": list(eos)}, b1, judge,
+                                  run_dir)["verdict"]
+
+    assert run() == "PASS"
+    assert run(judge=None) == "FAIL"
+    assert run(judge={"source_run": "/r", "summary": {"verdict": "fail", "failing": [1]}}) == "FAIL"
+    assert run(run_dir="/other") == "FAIL"                       # another attempt's judge
+    assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
+    assert run(verdict="INVALID") == "INVALID"                   # validity first
+    other = dict(b1, batch_verdict={"verdict": "FAIL", "provisional": True,
+                                    "reasons": eos + ["fail: gate-03: divergence at step 4"]})
+    assert run(b1=other) == "FAIL"                               # any other failure stands
+    uncovered = dict(b1, batch_verdict={"verdict": "FAIL", "provisional": True,
+                                        "reasons": eos + ["coverage: no preemption"]})
+    assert run(b1=uncovered) == "FAIL"
+
+
+def test_adr018_applies_only_under_rules_that_carry_it():
+    import subprocess
+
+    from scripts import b1_batch_verdict as final
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    text = (final.ROOT / "docs/prereg/B1-batch.md").read_text()
+    assert final.adr018_in_force(head) == bool(final.ADR018_HEADING.search(text))
+    assert not final.adr018_in_force(None)
+    assert not final.adr018_in_force("0" * 40)

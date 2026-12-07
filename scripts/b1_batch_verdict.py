@@ -132,6 +132,58 @@ def gpu_problems(summary):
         f"measurement GPU is {names!r}, registered {GPU_NAME!r}"]
 
 
+# B1-batch amendment for ADR-018: present in the rules an attempt recorded at its start.
+ADR018_HEADING = re.compile(r"^## Amendment \d{4}-\d{2}-\d{2} — ADR-018\b", re.M)
+EOS_ONLY = re.compile(r"^fail: gate-\d+: EOS check failed\b")
+
+
+def adr018_in_force(rules_sha, root=ROOT):
+    """Whether docs/prereg/B1-batch.md at the attempt's recorded rules commit carries the ADR-018
+    amendment. A later amendment never re-scores an earlier attempt (B1-batch §6)."""
+    if not rules_sha:
+        return False
+    try:
+        text = subprocess.run(["git", "-C", str(root), "show",
+                               f"{rules_sha}:docs/prereg/B1-batch.md"],
+                              check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError:
+        return False
+    return bool(ADR018_HEADING.search(text))
+
+
+def eos_judge_problems(judge, run_dir):
+    """Why a scripts/b1_warm_judge.py result cannot stand for this attempt's ignore_eos=false
+    streams (ADR-018 clause 2)."""
+    if judge is None:
+        return ["no judge of the ignore_eos=false streams (scripts/b1_warm_judge.py)"]
+    problems = []
+    if run_dir is not None and Path(judge.get("source_run", "")).resolve() != Path(run_dir).resolve():
+        problems.append(f"the stream judge scored {judge.get('source_run')!r}, not this attempt")
+    summary = judge.get("summary") or {}
+    if summary.get("verdict") != "pass" or summary.get("failing"):
+        problems.append(f"the ignore_eos=false streams fail R or O: {summary.get('failing')}")
+    return problems
+
+
+def apply_adr018(result, b1, judge, run_dir=None):
+    """ADR-018 (bf16, batch > 1): a FAIL that comes only from B1.md §8's identity clause becomes a
+    PASS when every ignore_eos=false stream passes R and O and stops at its own EOS or length.
+    Anything else (strict tier, another failure, an invalid or uncovered attempt) is unchanged."""
+    reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
+    if (result["verdict"] != "FAIL" or b1.get("tier") != "bf16" or not reasons
+            or not all(EOS_ONLY.match(r) for r in reasons)
+            or (b1.get("summary") or {}).get("invalid")):
+        return result
+    problems = eos_judge_problems(judge, run_dir)
+    if problems:
+        result["reasons"] += [f"ADR-018: {p}" for p in problems]
+        return result
+    result["verdict"] = "PASS"
+    result["adr018"] = {"applied": True, "replaced": len(reasons),
+                        "judge": (judge.get("summary") or {})}
+    return result
+
+
 def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
     """§5's table over the whole record. `mutants`: mutant_problems() of the log. Returns
     {"verdict", "reasons", ...}."""
@@ -174,6 +226,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--mutants-log", type=Path, required=True)
+    parser.add_argument("--eos-judge", type=Path,
+                        help="bf16 under ADR-018: warm.json from scripts/b1_warm_judge.py on this "
+                             "run directory")
     args = parser.parse_args(argv)
     # The wrapper's record first: when a start check fails the workload never runs, so b1.json
     # may be absent, and the attempt still gets its INVALID verdict with the recorded reasons.
@@ -194,6 +249,9 @@ def main(argv=None):
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
+    if adr018_in_force((b1.get("batch") or {}).get("rules_sha")):
+        judge = read_or_empty(args.eos_judge) or None if args.eos_judge else None
+        result = apply_adr018(result, b1, judge, args.run_dir)
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0
