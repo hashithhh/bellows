@@ -1,8 +1,8 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index d5ec116..1a2a03a 100644
+index 9f6a481..e87741c 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -142,8 +142,8 @@ class KVCache:
+@@ -145,8 +145,8 @@ class KVCache:
          return self.k[layer, :, :self.length], self.v[layer, :, :self.length]
  
      def write(self, layer: int, k: torch.Tensor, v: torch.Tensor) -> None:

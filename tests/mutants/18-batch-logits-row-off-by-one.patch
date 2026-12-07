@@ -1,8 +1,8 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index d5ec116..a4aa4d1 100644
+index 9f6a481..1139a26 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -300,7 +300,7 @@ class Qwen3(torch.nn.Module):
+@@ -315,7 +315,7 @@ class Qwen3(torch.nn.Module):
          for ids, _ in batch:
              self.check_ids(ids)
          x = self._hidden(batch)
