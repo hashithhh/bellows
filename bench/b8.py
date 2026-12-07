@@ -204,7 +204,8 @@ def row(bellows, vllm):
         m[f"{name}_throughput_tok_s"] = r["throughput_tok_s"]
         for k in ("ttft_p50_ms", "ttft_p95_ms", "itl_p50_ms", "itl_p95_ms"):
             m[f"{name}_{k}"] = r[k]
-    m.update(ratios(bellows, vllm))
+    # No per-trial ratios: the ledger ratios come from the pooled observations (`comparison`),
+    # and a per-trial percentile of 0 would make a row unwritable.
     m["vllm_coalesced_chunks"] = vllm["coalesced_chunks"]
     m["vllm_agreement_with_bellows"] = agreement(vllm["token_ids"], bellows["reference_ids"])
     return {"warmup": False, "metrics": m}
@@ -254,14 +255,19 @@ def vllm_trial(work, model_dir, python, trial):
         for record in warm["records"]:
             record["warmup"] = True
         (d / "warmup.json").write_text(json.dumps(warm))
+        boundaries(warm, "warm-up", trial)
         measured = vllm_cohort(url)
         (d / "measured.json").write_text(json.dumps(measured))
-    for name, cohort in (("warm-up", warm), ("measured", measured)):
-        if cohort["coalesced_chunks"]:
-            # B8.md: without per-token boundaries the ITL comparison stops; the records are kept.
-            raise RuntimeError(f"vLLM {name} cohort of trial {trial} merged tokens into "
-                               f"{cohort['coalesced_chunks']} chunks: no per-token boundaries")
+        boundaries(measured, "measured", trial)
     return measured
+
+
+def boundaries(cohort, name, trial):
+    """B8.md: a frame carrying several tokens has no per-token boundary; the campaign stops at
+    once (before the next cohort and before any ITL comparison). The records are already kept."""
+    if cohort["coalesced_chunks"]:
+        raise RuntimeError(f"vLLM {name} cohort of trial {trial} merged tokens into "
+                           f"{cohort['coalesced_chunks']} chunks: no per-token boundaries")
 
 
 def run(args):

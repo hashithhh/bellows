@@ -42,9 +42,11 @@ async def _cohort(base_url, workload, rate, seed, count):
         return await poisson(client, workload, count=count, rate=rate, seed=seed)
 
 
-def cohort(base_url, rate, seed, *, count=None, steps=None):
+def cohort(base_url, rate, seed, *, count=None, steps=None, sync=None):
     """steps: the engine's per-step (perf_counter_ns, queue depth, running) list (party_entry's
-    on_step hook); the cohort keeps the observations between its first send and last EOF."""
+    on_step hook). The cohort keeps the observations from its first send until `sync()` returns:
+    sync runs a no-op on the engine thread, so every step of this cohort, including the last one
+    whose hook runs after its Done went out, has been recorded by then."""
     from bench.load import Workload
 
     workload = Workload(sweep.PROMPT, tuple(sweep.PROMPT_IDS), sweep.OUTPUT_TOKENS,
@@ -62,7 +64,9 @@ def cohort(base_url, rate, seed, *, count=None, steps=None):
                    lateness_p95_ms=sweep.percentile(lateness, 0.95),
                    outstanding_at_send=outstanding, max_outstanding=max(outstanding))
     if steps is not None:
-        t0, t1 = min(s.send_ns for s in samples), max(s.done_ns for s in samples)
+        if sync is not None:
+            sync()
+        t0, t1 = min(s.send_ns for s in samples), time.perf_counter_ns()
         seen = [o for o in list(steps) if t0 <= o[0] <= t1]
         depth = [d for _, d, _ in seen]
         summary.update(queue_depth_steps=seen,
@@ -73,19 +77,19 @@ def cohort(base_url, rate, seed, *, count=None, steps=None):
 
 
 def campaign(url, rates=RATES, seeds=SEEDS, warmup_seed=WARMUP_SEED, count=None,
-             on_cohort=None, steps=None):
+             on_cohort=None, steps=None, sync=None):
     """Returns ({rate: warm-up summary}, [{rate: summary} per seed]), rates in ascending order.
     on_cohort(warmups, rows) runs after every completed cohort, so a failure later in the campaign
     leaves the finished cohorts' records on disk."""
     warmups, rows = {}, [{} for _ in seeds]
     for rate in sorted(rates):
-        warmups[rate] = cohort(url, rate, warmup_seed, count=count, steps=steps)
+        warmups[rate] = cohort(url, rate, warmup_seed, count=count, steps=steps, sync=sync)
         for record in warmups[rate]["records"]:
             record["warmup"] = True
         if on_cohort:
             on_cohort(warmups, rows)
         for i, seed in enumerate(seeds):
-            rows[i][rate] = cohort(url, rate, seed, count=count, steps=steps)
+            rows[i][rate] = cohort(url, rate, seed, count=count, steps=steps, sync=sync)
             if on_cohort:
                 on_cohort(warmups, rows)
     return warmups, rows
@@ -152,7 +156,8 @@ def party_entry(arguments):
 
     try:
         warmups, rows = campaign(url, rates=tuple(config["rates"]), on_cohort=on_cohort,
-                                 steps=steps)
+                                 steps=steps,
+                                 sync=lambda: engine.run_on_engine_thread(lambda: None))
         if engine.on_step_error is not None:
             raise RuntimeError(f"queue-depth hook failed: {engine.on_step_error!r}")
     except BaseException as e:

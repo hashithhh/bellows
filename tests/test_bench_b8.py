@@ -114,7 +114,8 @@ def test_coalesced_vllm_frames_stop_the_campaign(serve, monkeypatch, tmp_path):
     monkeypatch.setattr(sweep, "REQUESTS", 2)
     with pytest.raises(RuntimeError, match="no per-token boundaries"):
         b8.vllm_trial(tmp_path, "/m", "/v/bin/python", 0)
-    assert (tmp_path / "vllm-0" / "measured.json").exists()     # records kept
+    assert (tmp_path / "vllm-0" / "warmup.json").exists()       # records kept
+    assert not (tmp_path / "vllm-0" / "measured.json").exists()  # stopped before measuring
 
 
 def test_comparison_refuses_a_zero_vllm_percentile():
@@ -151,6 +152,7 @@ def test_row_carries_both_engines_ratios_and_agreement():
     vllm = {**base, "throughput_tok_s": 40.0, "coalesced_chunks": 0,
             "token_ids": [[1, 2], [1, 3], [1, 2], [1, 2]]}
     m = b8.row(bellows, vllm)["metrics"]
-    assert m["throughput_bellows_over_vllm"] == 0.25
+    assert not any("_over_" in k for k in m)
+    assert m["vllm_throughput_tok_s"] == 40.0
     assert m["vllm_agreement_with_bellows"] == 0.75 and m["vllm_coalesced_chunks"] == 0
     assert m["bellows_ttft_p50_ms"] == m["vllm_ttft_p50_ms"] == 2.0

@@ -206,7 +206,8 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
         engine.run_on_engine_thread(lambda: setattr(engine, "on_step", lambda e: steps.append(
             (time.perf_counter_ns(), e.queue_depth(), len(e.scheduler.running)))))
         warmups, rows = b4.campaign(url, rates=(200.0, 50.0), seeds=(1, 2), warmup_seed=0,
-                                    count=6, on_cohort=lambda w, r: calls.append(1), steps=steps)
+                                    count=6, on_cohort=lambda w, r: calls.append(1), steps=steps,
+                                    sync=lambda: engine.run_on_engine_thread(lambda: None))
     finally:
         server.should_exit = True
         thread.join(30)
@@ -215,7 +216,11 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
     assert list(warmups) == [50.0, 200.0] and len(rows) == 2 and len(calls) == 6
     rec = rows[0][50.0]["records"][0]
     assert rec["scheduled_ns"] is not None and rec["send_ns"] >= rec["scheduled_ns"]
-    assert rows[0][50.0]["queue_depth_steps"] and rows[0][50.0]["queue_depth_max"] >= 0
+    for row in rows:
+        for r in row.values():
+            # Every step of a cohort is in its record: 6 requests x 3 tokens need >= 3 steps,
+            # and the last step's sample (hook after its Done) is not lost.
+            assert len(r["queue_depth_steps"]) >= 3 and r["queue_depth_steps"][-1][2] == 0
     for row in rows:
         assert list(row) == [50.0, 200.0]
         for r in row.values():

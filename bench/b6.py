@@ -257,20 +257,30 @@ def party_entry(arguments):
     url, server, thread, sock = serve(engine, codec)
     traces = Path(config["traces"])
     traces.mkdir(parents=True, exist_ok=True)
-    rows = []
+    details = Path(config["details"])
+    rows, out = [], {"complete": False}
+
+    def save():   # after every cohort, so a later failure keeps the finished ones
+        details.write_text(json.dumps({**out, "cohorts": rows}, indent=1))
+
     try:
-        sweep.cohort(url, LEVEL)  # unprofiled warm-up
+        out["warmup"] = sweep.cohort(url, LEVEL)  # unprofiled warm-up
         for i in range(config["n"]):
             b, window = profiled_cohort(engine, url, traces / f"cohort-{i}.json", cuda=True)
             rows.append({"cohort": i, "window": window, **b})
-            with open(config["samples"], "a", encoding="utf-8") as out:
-                out.write(json.dumps(sample_row(b, window["ms"])) + "\n")
+            with open(config["samples"], "a", encoding="utf-8") as f:
+                f.write(json.dumps(sample_row(b, window["ms"])) + "\n")
+            save()
+        out["complete"] = True
+    except BaseException as e:
+        out["error"] = repr(e)
+        raise
     finally:
         server.should_exit = True
         thread.join(30)
         sock.close()
         engine.stop()
-    Path(config["details"]).write_text(json.dumps({"cohorts": rows}, indent=1))
+        save()
 
 
 def run(args):

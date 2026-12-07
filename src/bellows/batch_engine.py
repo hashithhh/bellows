@@ -105,6 +105,8 @@ class BatchEngine:
         started on (checked 2026-12-07 on torch 2.15: a profiler entered on another thread saw
         none of this thread's ranges), so B6 starts and stops its profiler through this.
         """
+        if threading.current_thread() is self._thread:
+            return fn()      # already between steps on the engine thread: queueing would deadlock
         box = {"state": "queued"}
         guard = threading.Lock()
 

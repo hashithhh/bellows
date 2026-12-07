@@ -201,3 +201,20 @@ def test_run_on_engine_thread_never_reports_an_unrun_call_as_done(tiny_checkpoin
         engine._inbox.put = real_put
     engine.stop()
     assert ran == []
+
+
+def test_run_on_engine_thread_from_the_engine_thread_runs_inline(tiny_checkpoint):
+    """round 3: a nested call must not queue behind itself until the timeout."""
+    torch = pytest.importorskip("torch")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+    pool = KVPool(model.config, 8, block_size=4, dtype=model.dtype, device="cpu")
+    engine = sweep.build_engine("continuous", model, pool, set())
+    engine.start()
+    try:
+        assert engine.run_on_engine_thread(
+            lambda: engine.run_on_engine_thread(lambda: 7, timeout=1), timeout=5) == 7
+    finally:
+        engine.stop()
