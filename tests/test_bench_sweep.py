@@ -1,5 +1,7 @@
 """4.1 sweep harness on CPU: the statistics, and real cohorts through both arms' servers."""
 
+import time
+
 import pytest
 from support import require_module
 
@@ -117,6 +119,43 @@ def test_run_arm_reference_stream_only_when_asked(tiny_checkpoint, monkeypatch):
     assert len(results[2]["reference_ids"]) == 3
 
 
+def test_run_arm_keeps_completed_cohorts_when_a_later_one_fails(tiny_checkpoint, monkeypatch):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("httpx")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+    from fakes import IdCodec
+
+    codec = IdCodec()
+    monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 3)
+    monkeypatch.setattr(sweep, "REQUESTS", 4)
+    monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
+    monkeypatch.setattr(sweep, "MAX_BATCH", 4)
+    real, calls = sweep.cohort, []
+
+    def flaky(url, c, **kw):
+        calls.append(c)
+        if len(calls) == 3:                 # warm-up, level 1, then level 2 fails
+            raise RuntimeError("level 2 failed")
+        return real(url, c, **kw)
+
+    monkeypatch.setattr(sweep, "cohort", flaky)
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+
+    def make_pool():
+        return KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+
+    warmups, results = {}, {}
+    with pytest.raises(RuntimeError, match="level 2"):
+        sweep.run_arm("continuous", model, codec, set(), (1, 2), make_pool, warmups=warmups,
+                      results=results)
+    assert list(results) == [1] and "continuous" in warmups
+    assert all(r["outcome"] == "length" for r in results[1]["records"])
+
+
 def test_build_engine_passes_the_token_budget(tiny_checkpoint):
     torch = pytest.importorskip("torch")
     qwen3 = require_module("bellows.model.qwen3")
@@ -163,9 +202,11 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
     engine.start()
     url, server, thread, sock = serve(engine, codec)
     try:
-        calls = []
+        calls, steps = [], []
+        engine.run_on_engine_thread(lambda: setattr(engine, "on_step", lambda e: steps.append(
+            (time.perf_counter_ns(), e.queue_depth(), len(e.scheduler.running)))))
         warmups, rows = b4.campaign(url, rates=(200.0, 50.0), seeds=(1, 2), warmup_seed=0,
-                                    count=6, on_cohort=lambda w, r: calls.append(1))
+                                    count=6, on_cohort=lambda w, r: calls.append(1), steps=steps)
     finally:
         server.should_exit = True
         thread.join(30)
@@ -174,6 +215,7 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
     assert list(warmups) == [50.0, 200.0] and len(rows) == 2 and len(calls) == 6
     rec = rows[0][50.0]["records"][0]
     assert rec["scheduled_ns"] is not None and rec["send_ns"] >= rec["scheduled_ns"]
+    assert rows[0][50.0]["queue_depth_steps"] and rows[0][50.0]["queue_depth_max"] >= 0
     for row in rows:
         assert list(row) == [50.0, 200.0]
         for r in row.values():

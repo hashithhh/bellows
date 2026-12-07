@@ -159,8 +159,9 @@ def sample_row(b, elapsed_ms):
 def profiled_cohort(engine, url, trace_path, *, cuda, window=None, full=None):
     """One cohort; the profiler covers exactly `window` engine steps, entered at the first step
     boundary with `full` requests running and left `window` steps later. Both happen in the
-    engine's own `on_step` hook, on its thread, before that step's schedule(): no step can slip
-    in between a decision and the profiler. Returns (breakdown, {"steps", "first_step", "ms"}).
+    engine's own `on_step` hook, on its thread, at the end of a step: no step can slip in, and a
+    window whose last step drains the cohort still closes. The hook is installed and removed on
+    the engine thread too. Returns (breakdown, {"steps", "first_step", "ms"}).
 
     Not the whole cohort: on 2026-12-07 one profiled 64-request cohort wrote a 4.5 GB trace whose
     analysis took 11 GB of the laptop's 14 GB and was OOM-killed (kernel log, 22:14 IST).
@@ -202,12 +203,18 @@ def profiled_cohort(engine, url, trace_path, *, cuda, window=None, full=None):
         except BaseException as e:  # noqa: BLE001 - reported below
             box["error"] = e
 
-    engine.on_step_error = None
-    engine.on_step = hook
+    def install():
+        engine.on_step_error = None
+        engine.on_step = hook
+
+    def remove():
+        engine.on_step = None
+
+    engine.run_on_engine_thread(install)
     thread = threading.Thread(target=client)
     thread.start()
     thread.join()
-    engine.on_step = None
+    engine.run_on_engine_thread(remove)     # after any hook call already in progress
     if "first_step" in seen and "steps" not in seen:
         engine.run_on_engine_thread(lambda: prof.__exit__(None, None, None),
                                     timeout=STOP_TIMEOUT_S)

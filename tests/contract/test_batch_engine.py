@@ -464,3 +464,40 @@ def test_b18_queue_depth_counts_requests_not_control_calls(lively, lively_cases,
     finally:
         gate.set()
         eng.stop()
+
+
+def test_b19_stopped_engine_reports_idle_gauges(lively, lively_cases, monkeypatch):
+    """round 2: stop() with requests in flight must not leave /metrics showing them."""
+    gate, entered = gated_forward(lively, monkeypatch)
+    eng = make(lively, 64)
+    try:
+        running = eng.submit(lively_cases[0][0], 4, ignore_eos=True)
+        assert entered.wait(TIMEOUT)
+        queued = eng.submit(lively_cases[1][0], 4, ignore_eos=True)   # waits in the inbox
+    finally:
+        eng._stopping.set()
+        gate.set()
+        eng.stop()
+    for r in (running, queued):
+        drain(r)
+    assert gauges(eng) == {"bellows_queue_depth": 0.0, "bellows_scheduler_batch_size": 0.0,
+                           "bellows_kv_cache_utilization_ratio": 0.0}
+
+
+def test_b20_on_step_runs_after_every_step_and_a_failing_hook_is_dropped(lively, lively_cases):
+    eng = make(lively, 64)
+    seen = []
+    try:
+        eng.run_on_engine_thread(lambda: setattr(eng, "on_step", lambda e: seen.append(
+            e.stats["steps"])))
+        tokens, _ = drain(eng.submit(lively_cases[0][0], 3, ignore_eos=True))
+        assert seen == [1, 2, 3]                 # at the end of each of the 3 steps
+
+        def bad(e):
+            raise ValueError("hook")
+        eng.run_on_engine_thread(lambda: setattr(eng, "on_step", bad))
+        tokens, done = drain(eng.submit(lively_cases[1][0], 3, ignore_eos=True))
+        assert done.reason == "length" and len(tokens) == 3
+        assert eng.on_step is None and isinstance(eng.on_step_error, ValueError)
+    finally:
+        eng.stop()

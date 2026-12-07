@@ -185,8 +185,10 @@ def comparison(trials):
             out[engine][f"ttft_{p}_ms"] = sweep.percentile(ttft, q)
             out[engine][f"itl_{p}_ms"] = sweep.percentile(itl, q)
             out[engine][f"throughput_{p}_tok_s"] = sweep.percentile(tput, q)
-    out["bellows_over_vllm"] = {k: out["bellows"][k] / out["vllm"][k] for k in out["bellows"]
-                                if k.endswith(("_ms", "_tok_s"))}
+    keys = [k for k in out["bellows"] if k.endswith(("_ms", "_tok_s"))]
+    if any(out["vllm"][k] <= 0 for k in keys):
+        raise ValueError(f"a vLLM percentile is not positive: {out['vllm']}")
+    out["bellows_over_vllm"] = {k: out["bellows"][k] / out["vllm"][k] for k in keys}
     return out
 
 
@@ -254,7 +256,12 @@ def vllm_trial(work, model_dir, python, trial):
         (d / "warmup.json").write_text(json.dumps(warm))
         measured = vllm_cohort(url)
         (d / "measured.json").write_text(json.dumps(measured))
-        return measured
+    for name, cohort in (("warm-up", warm), ("measured", measured)):
+        if cohort["coalesced_chunks"]:
+            # B8.md: without per-token boundaries the ITL comparison stops; the records are kept.
+            raise RuntimeError(f"vLLM {name} cohort of trial {trial} merged tokens into "
+                               f"{cohort['coalesced_chunks']} chunks: no per-token boundaries")
+    return measured
 
 
 def run(args):

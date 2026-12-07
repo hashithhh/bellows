@@ -96,6 +96,34 @@ def test_comparison_divides_pooled_percentiles():
     assert c["bellows_over_vllm"]["throughput_p50_tok_s"] == 0.25
 
 
+def test_coalesced_vllm_frames_stop_the_campaign(serve, monkeypatch, tmp_path):
+    from contextlib import contextmanager
+
+    from bench import sweep
+
+    url = serve(fake_vllm([1, 1, 2]))
+
+    @contextmanager
+    def fake_server(command, log_path, port):
+        yield url
+
+    monkeypatch.setattr(b8, "vllm_server", fake_server)
+    monkeypatch.setattr(b8, "engine_versions", lambda python: {"torch": "x"})
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 4)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 4)
+    monkeypatch.setattr(sweep, "REQUESTS", 2)
+    with pytest.raises(RuntimeError, match="no per-token boundaries"):
+        b8.vllm_trial(tmp_path, "/m", "/v/bin/python", 0)
+    assert (tmp_path / "vllm-0" / "measured.json").exists()     # records kept
+
+
+def test_comparison_refuses_a_zero_vllm_percentile():
+    def cohort(itl):
+        return {"ttft_ms": [5.0], "itl_ms": itl, "throughput_tok_s": 1.0}
+    with pytest.raises(ValueError):
+        b8.comparison([{"bellows": cohort([1.0]), "vllm": cohort([0.0])}])
+
+
 def test_vllm_cohort_refuses_a_short_stream(serve):
     url = serve(fake_vllm([1, 1]))
     with pytest.raises(ExceptionGroup):

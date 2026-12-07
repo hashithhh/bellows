@@ -88,7 +88,10 @@ def cohort(base_url, concurrency, *, prompt=None, prompt_ids=None, output_tokens
                         timeout_s=DEADLINE_S)
     samples = asyncio.run(_cohort(base_url, workload, concurrency,
                                   REQUESTS if count is None else count))
-    return summarize_cohort(samples, workload.output_tokens)
+    summary = summarize_cohort(samples, workload.output_tokens)
+    for record in summary["records"]:
+        record["outcome"] = "length"     # bench.load.request accepts no other terminal event
+    return summary
 
 
 def build_engine(arm, model, pool, eos_ids, token_budget=None):
@@ -111,12 +114,14 @@ def arm_order(trial, arms):
 
 
 def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, reference=False,
-            token_budget=None):
+            token_budget=None, results=None):
     """Fresh pool, engine and server; one warm-up cohort (not timed into the results, but its
     records go to `warmups[arm]` when a dict is given); then one cohort per level.
 
     reference=True (B8 only) streams one more request after the timed cohorts and keeps its
-    token ids: B8 compares vLLM's streams to it. B2 sends nothing beyond its two cohorts."""
+    token ids: B8 compares vLLM's streams to it. B2 sends nothing beyond its two cohorts.
+    Each cohort is put into `warmups` / `results` (when given) as soon as it completes, so a later
+    failure in this arm leaves it with the caller."""
     from bench.b9 import serve, stream
 
     engine = build_engine(arm, model, make_pool(), eos_ids, token_budget)
@@ -128,7 +133,7 @@ def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, refe
             record["warmup"] = True
         if warmups is not None:
             warmups[arm] = warm
-        results = {}
+        results = {} if results is None else results
         for c in levels:
             results[c] = cohort(url, c)
             if hasattr(engine, "stats"):
@@ -184,6 +189,12 @@ def party_entry(arguments):
         return KVPool(model.config, BLOCKS, block_size=BLOCK_SIZE, dtype=model.dtype,
                       device="cuda")
 
+    probe = make_pool()     # the pool every batched arm gets, as allocated (B8: log the KV pool)
+    kv_pool = {"blocks": BLOCKS, "block_size": BLOCK_SIZE, "dtype": str(model.dtype),
+               "bytes": probe.k.numel() * probe.k.element_size() * 2,
+               "k_shape": list(probe.k.shape)}
+    del probe
+
     levels = tuple(config["levels"])
     details = Path(config["details"])
     trials = []
@@ -192,15 +203,16 @@ def party_entry(arguments):
         warmups, results = {}, {}
         try:
             for arm in arm_order(trial, config["arms"]):
-                results[arm] = run_arm(arm, model, codec, set(EOS_IDS), levels, make_pool,
-                                       warmups=warmups, reference=config.get("reference", False),
-                                       token_budget=config.get("token_budget"))
+                results[arm] = {}
+                run_arm(arm, model, codec, set(EOS_IDS), levels, make_pool, warmups=warmups,
+                        reference=config.get("reference", False),
+                        token_budget=config.get("token_budget"), results=results[arm])
         except BaseException as e:
             # Keep what finished: every earlier trial, and this trial's completed cohorts.
             trials.append({"trial": trial, "error": repr(e), "warmup_cohorts": warmups,
                            "results": {a: {str(c): r for c, r in v.items()}
                                        for a, v in results.items()}})
-            details.write_text(json.dumps({"trials": trials}))
+            details.write_text(json.dumps({"kv_pool": kv_pool, "trials": trials}))
             raise
         trials.append({"trial": trial, "warmup": trial < config["warmup"],
                        "wall_s": (time.perf_counter_ns() - t0) / 1e9,
@@ -209,7 +221,7 @@ def party_entry(arguments):
                                    for a, v in results.items()}})
         with open(config["samples"], "a", encoding="utf-8") as out:
             out.write(json.dumps(sample_row(trial, trial < config["warmup"], results)) + "\n")
-        details.write_text(json.dumps({"trials": trials}))
+        details.write_text(json.dumps({"kv_pool": kv_pool, "trials": trials}))
 
 
 def run(args):

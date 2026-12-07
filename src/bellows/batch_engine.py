@@ -29,6 +29,7 @@ from torch.profiler import record_function
 
 from bellows.engine import Done, Request, Token, _Control
 from bellows.metrics import EngineMetrics
+from bellows.model.qwen3 import role_range
 from bellows.scheduler import Scheduler, Sequence
 
 _STOP = object()
@@ -69,9 +70,11 @@ class BatchEngine:
         # Keyed by object identity, which the caller cannot change (request.id it can).
         self._unanswered: dict[int, BatchRequest] = {}
         self._queued = 0                     # requests in the inbox, not controls (guarded by _lock)
-        # Called on this thread at each step boundary, before schedule(), with the engine; B6 starts
-        # and stops its profiler here so the window is exact steps. None in normal serving. If it
-        # raises, it is removed and the error kept in on_step_error; serving carries on.
+        # Called on this thread at the end of every step (also a failed one), with the engine: B4
+        # reads queue depth there and B6 enters and leaves its profiler there, so a window is
+        # exact steps even when its last step drains the cohort. None in normal serving. Set and
+        # cleared through run_on_engine_thread; if it raises it is removed, its error kept in
+        # on_step_error, and serving carries on.
         self.on_step = None
         self.on_step_error: BaseException | None = None
 
@@ -231,12 +234,24 @@ class BatchEngine:
                 continue
             self._step()
 
+    def queue_depth(self) -> int:
+        """Requests accepted but not running: the scheduler's waiting list plus the inbox."""
+        with self._lock:
+            queued = self._queued
+        return len(self.scheduler.waiting) + queued
+
     def _step(self) -> None:
-        if self.on_step is not None:
-            try:
-                self.on_step(self)
-            except Exception as e:  # noqa: BLE001 - a measurement hook must not stop serving
-                self.on_step_error, self.on_step = e, None
+        try:
+            self._one_step()
+        finally:
+            hook = self.on_step              # read once: a clear in between cannot call None
+            if hook is not None:
+                try:
+                    hook(self)
+                except Exception as e:  # noqa: BLE001 - a measurement hook must not stop serving
+                    self.on_step_error, self.on_step = e, None
+
+    def _one_step(self) -> None:
         # Named host ranges for B6 (4.5): a profiler attributes each GPU kernel to the range its
         # launch happened in. Without an active profiler a range costs a few microseconds.
         with record_function("bellows.schedule"):
@@ -264,9 +279,14 @@ class BatchEngine:
         self.stats["steps"] += 1
         self.stats["max_batch_seen"] = max(self.stats["max_batch_seen"], len(batch))
         self._gauges(len(batch))
+        role = ("mixed" if step.decode and step.prefill
+                else "decode" if step.decode else "prefill")
         try:
-            inputs = [(torch.tensor(f, dtype=torch.long, device=self.device), s.cache)
-                      for s, f in zip(batch, feeds)]
+            inputs = []
+            for s, f, k in zip(batch, feeds, kinds):
+                # The copy of each request's ids to the device is that request's own work (B6).
+                with role_range("decode" if k == "decode" else "prefill"):
+                    inputs.append((torch.tensor(f, dtype=torch.long, device=self.device), s.cache))
             # Rows carry the ids fed, not only their count, so a resume is checked token for
             # token; free blocks are counted after this step's reservations (B1-batch §4). t_ns is
             # taken just before the forward is called: B5 §4's waiting interval ends there.
@@ -274,8 +294,6 @@ class BatchEngine:
                          free_blocks=self.pool.allocator.num_free,
                          rows=[[s.arrival, k, len(f), list(f)]
                                for s, k, f in zip(batch, kinds, feeds)])
-            role = ("mixed" if step.decode and step.prefill
-                    else "decode" if step.decode else "prefill")
             with record_function(f"bellows.forward.{role}"):
                 logits = self.model.forward_batch(inputs)
             if tuple(logits.shape) != (len(batch), self.vocab_size):
@@ -318,9 +336,7 @@ class BatchEngine:
 
     def _gauges(self, batch_size: int) -> None:
         alloc = self.pool.allocator
-        with self._lock:
-            queued = self._queued
-        self.metrics.set_gauges(queue_depth=len(self.scheduler.waiting) + queued,
+        self.metrics.set_gauges(queue_depth=self.queue_depth(),
                                 batch_size=batch_size,
                                 used_blocks=alloc.num_blocks - alloc.num_free,
                                 total_blocks=alloc.num_blocks)
@@ -356,6 +372,11 @@ class BatchEngine:
         # Anything accepted but in no list: taken off the inbox when the worker died.
         with self._lock:
             lost = list(self._unanswered.values())
+            self._queued = 0
         for request in lost:
             self._answer(request, Done(reason, error, request.t_submit, None,
                                        time.perf_counter()))
+        try:   # a stopped engine reports idle; after a crash the pool may not be readable
+            self._gauges(0)
+        except Exception:  # noqa: BLE001
+            pass

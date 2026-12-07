@@ -208,15 +208,19 @@ class Attention(torch.nn.Module):
             q[None], keys[None], values[None], attn_mask=mask, is_causal=causal)[0]
 
 
-def _role_range(t: int, has_past: bool):
+def role_range(role: str):
     """B6 (bench/prereg/B6.md): a mixed step must keep its requests' roles. While a profiler records,
-    each sequence's own work runs in `bellows.seq.decode` (one new token after cached ones) or
-    `bellows.seq.prefill`; ops shared by the packed batch stay outside both. With no profiler
-    this is a no-op, so serving and every B1 run do exactly what they did before."""
+    one request's own work runs in `bellows.seq.<role>` (prefill or decode); ops shared by the
+    packed batch stay outside. With no profiler this is a no-op, so serving and every B1 run do
+    exactly what they did before. Also used by the batch engine for its per-request inputs."""
     if not torch.autograd._profiler_enabled():
         return contextlib.nullcontext()
-    return torch.profiler.record_function(
-        "bellows.seq.decode" if t == 1 and has_past else "bellows.seq.prefill")
+    return torch.profiler.record_function(f"bellows.seq.{role}")
+
+
+def _role_range(t: int, has_past: bool):
+    """A decode feeds one new token after cached ones; anything else is a prefill (or resume)."""
+    return role_range("decode" if t == 1 and has_past else "prefill")
 
 
 def rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -310,8 +314,9 @@ class Qwen3(torch.nn.Module):
             raise ValueError("batch is empty")
         if len({id(cache) for _, cache in batch}) != len(batch) or any(c is None for _, c in batch):
             raise ValueError("each sequence needs its own cache")
-        for ids, _ in batch:
-            self.check_ids(ids)
+        for ids, cache in batch:
+            with _role_range(ids.numel(), len(cache) > 0):   # per-request GPU min/max
+                self.check_ids(ids)
         x = self._hidden(batch)
         last = torch.tensor([n - 1 for n in itertools.accumulate(ids.numel() for ids, _ in batch)],
                             device=self.device)
@@ -328,9 +333,12 @@ class Qwen3(torch.nn.Module):
             if cache is not None:
                 cache.reserve(ids.numel())
 
-        positions = torch.cat([torch.arange(s, s + ids.numel(), device=self.device,
-                                            dtype=torch.float)
-                               for s, (ids, _) in zip(starts, batch)])
+        aranges = []
+        for s, (ids, _) in zip(starts, batch):
+            with _role_range(ids.numel(), s > 0):
+                aranges.append(torch.arange(s, s + ids.numel(), device=self.device,
+                                            dtype=torch.float))
+        positions = torch.cat(aranges)
         angles = positions[:, None] * self.inv_freq[None, :]
         angles = torch.cat((angles, angles), dim=-1)
         cos, sin = angles.cos().to(self.dtype)[None], angles.sin().to(self.dtype)[None]

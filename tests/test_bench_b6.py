@@ -108,6 +108,42 @@ def test_profiled_cohort_on_cpu_sees_the_engine_ranges(tiny_checkpoint, monkeypa
     assert any(k.startswith("bellows.seq.") for k in counts)
 
 
+def test_window_whose_last_step_drains_the_cohort_still_closes(tiny_checkpoint, monkeypatch,
+                                                               tmp_path):
+    """round 2: one request, 4 tokens = 4 steps; the window opens at the end of step 1 and
+    its 3rd step is the cohort's last, after which the engine is idle."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("httpx")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+    from bench.b9 import serve
+    from fakes import IdCodec
+
+    codec = IdCodec()
+    monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 4)
+    monkeypatch.setattr(sweep, "REQUESTS", 1)
+    monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
+    monkeypatch.setattr(b6, "LEVEL", 1)
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+    pool = KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+    engine = sweep.build_engine("continuous", model, pool, set())
+    engine.start()
+    url, server, thread, sock = serve(engine, codec)
+    try:
+        b, window = b6.profiled_cohort(engine, url, tmp_path / "t.json", cuda=False, window=3,
+                                       full=1)
+    finally:
+        server.should_exit = True
+        thread.join(30)
+        sock.close()
+        engine.stop()
+    assert window["first_step"] == 1 and window["steps"] == 3 and engine.stats["steps"] == 4
+    assert b["host_range_counts"]["bellows.schedule"] == 3
+
+
 def test_run_on_engine_thread_returns_and_reraises(tiny_checkpoint):
     torch = pytest.importorskip("torch")
     qwen3 = require_module("bellows.model.qwen3")
