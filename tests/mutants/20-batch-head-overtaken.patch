@@ -1,8 +1,8 @@
 diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
-index 5b50247..7b835b8 100644
+index 1072f9c..ef9f82e 100644
 --- a/src/bellows/scheduler.py
 +++ b/src/bellows/scheduler.py
-@@ -152,7 +152,12 @@ class Scheduler:
+@@ -162,7 +162,12 @@ class Scheduler:
                      break
                  if self.blocks_for(n + 1) > free.num_free:
                      step.admit_stop = "blocks"

@@ -1,8 +1,8 @@
 diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
-index 5b50247..36b4e56 100644
+index 1072f9c..a590b5b 100644
 --- a/src/bellows/scheduler.py
 +++ b/src/bellows/scheduler.py
-@@ -43,7 +43,7 @@ class Sequence:
+@@ -49,7 +49,7 @@ class Sequence:
          if self.cache is None or len(self.cache) == 0:
              # A first prefill, or a resume after preemption: recompute prompt + generated. The
              # last generated token was streamed but never fed, so its logits are the next token's.
