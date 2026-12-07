@@ -1,0 +1,11 @@
+ERROR: External init callback must run in same thread as registerClient (2113779392 != 2032637824)
+USDT:2026-12-08 01:47:12 293319:293353 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 01:47:24 293319:293353 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-08 01:48:22 293319:293353 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 01:48:31 293319:293353 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-08 01:49:14 293319:293353 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 01:49:24 293319:293353 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-08 01:50:08 293319:293353 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 01:50:18 293319:293353 SyncActivityProfilerHandler.cpp:46] profiler_stop
+USDT:2026-12-08 01:51:01 293319:293353 SyncActivityProfilerHandler.cpp:39] profiler_start
+USDT:2026-12-08 01:51:11 293319:293353 SyncActivityProfilerHandler.cpp:46] profiler_stop
