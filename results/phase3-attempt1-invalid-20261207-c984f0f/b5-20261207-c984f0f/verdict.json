@@ -1,0 +1,12 @@
+{
+  "git_sha": "c984f0fd4b09c7b1f315607e7fd058aef4cd545c",
+  "provisional": null,
+  "reasons": [
+    "no valid measurement record (summary.json invalid or incomplete)",
+    "measurement: dirty Git checkout",
+    "the measured tree was dirty or not recorded",
+    "no readable b5.json (the workload did not finish): [Errno 2] No such file or directory: 'results/b5-20261207-c984f0f/b5.json'",
+    "b5.json has no provisional verdict"
+  ],
+  "verdict": "INVALID"
+}

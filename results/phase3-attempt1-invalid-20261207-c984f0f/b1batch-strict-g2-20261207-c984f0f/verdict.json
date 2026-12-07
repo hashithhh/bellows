@@ -1,0 +1,29 @@
+{
+  "coverage_run": null,
+  "git_dirty": true,
+  "git_sha": "c984f0fd4b09c7b1f315607e7fd058aef4cd545c",
+  "inputs_sha256": {
+    "summary.json": "c90f321042f0e10cbdf90cb0554c5cdeb4e0b3e38d3d2dcda49dbb1d62c2b205"
+  },
+  "invalid": [
+    "no valid measurement record (summary.json invalid or incomplete)",
+    "measurement: dirty Git checkout",
+    "the measured tree was dirty or not recorded",
+    "measurement dtype is 'fp32', registered None",
+    "b1.json has no provisional batch verdict (not a batch run)",
+    "the B1 rules sha is missing or changed during the attempt"
+  ],
+  "mutants_log_sha256": "2da485846912b2c364ac80a8aea87861eb9f23efa74fb9c438745482864737d1",
+  "mutation_score": "26/26",
+  "provisional": null,
+  "reasons": [
+    "no valid measurement record (summary.json invalid or incomplete)",
+    "measurement: dirty Git checkout",
+    "the measured tree was dirty or not recorded",
+    "measurement dtype is 'fp32', registered None",
+    "b1.json has no provisional batch verdict (not a batch run)",
+    "the B1 rules sha is missing or changed during the attempt"
+  ],
+  "rules_sha": null,
+  "verdict": "INVALID"
+}

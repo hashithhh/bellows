@@ -1,0 +1,27 @@
+{
+  "adr018": {
+    "identity_failures_replaced": 7,
+    "judge": {
+      "allowed_near_ties": 104,
+      "epsilon": 1.9,
+      "failing": [],
+      "largest_allowed_margin": 0.14966392517089844,
+      "o_nonfinite": [],
+      "verdict": "pass"
+    }
+  },
+  "coverage_run": "G1",
+  "git_dirty": false,
+  "git_sha": "c984f0fd4b09c7b1f315607e7fd058aef4cd545c",
+  "inputs_sha256": {
+    "b1.json": "adc1c32161fe2129fde7b4034dda05d8178d055b53e8e95053051ea74da2e6f9",
+    "summary.json": "9077ce424e32aab4c38897015a9493ed9d8a939b0e176c4da05d4bd4f9986fe9"
+  },
+  "invalid": [],
+  "mutants_log_sha256": "2da485846912b2c364ac80a8aea87861eb9f23efa74fb9c438745482864737d1",
+  "mutation_score": "26/26",
+  "provisional": "FAIL",
+  "reasons": [],
+  "rules_sha": "e8deef1d5bee95df6af587f6230a0cbc2f08fd4f",
+  "verdict": "PASS"
+}
