@@ -1,5 +1,6 @@
 # Phase 4 (4.2, 2026-12-07): `static` passes through to the scheduler.
 # Phase 4 (4.8, 2026-12-07): `metrics` gauges and histograms for GET /metrics.
+# Phase 4 (4.5, 2026-12-07): profiler ranges around schedule, forward and sampling.
 """The continuous-batching engine thread (3.1–3.3): many requests share each forward.
 
 Spec: docs/specs/scheduler.md. Same caller-side contract as `bellows.engine.Engine` (submit,
@@ -21,8 +22,9 @@ from collections.abc import Collection, Sequence as Seq
 from dataclasses import dataclass
 
 import torch
+from torch.profiler import record_function
 
-from bellows.engine import Done, Request, Token
+from bellows.engine import Done, Request, Token, _Control
 from bellows.metrics import EngineMetrics
 from bellows.scheduler import Scheduler, Sequence
 
@@ -84,6 +86,32 @@ class BatchEngine:
     def is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def run_on_engine_thread(self, fn, timeout: float = 60.0):
+        """Run fn on the engine thread between steps; return its result or raise its error here.
+
+        For things that must happen on that thread: torch.profiler records only the thread it was
+        started on (checked 2026-12-07 on torch 2.15: a profiler entered on another thread saw
+        none of this thread's ranges), so B6 starts and stops its profiler through this.
+        """
+        box = {}
+
+        def call():
+            try:
+                box["value"] = fn()
+            except BaseException as e:  # noqa: BLE001 - re-raised in the caller, not the engine
+                box["error"] = e
+
+        control = _Control(call)
+        with self._lock:
+            if not self._open:
+                raise RuntimeError("engine is not running")
+            self._inbox.put(control)
+        if not control.done.wait(timeout):
+            raise TimeoutError("engine thread did not run the call in time")
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
     def submit(self, prompt_ids: Seq[int], max_new_tokens: int, *,
                ignore_eos: bool = False) -> BatchRequest:
         prompt = [int(t) for t in prompt_ids]
@@ -129,6 +157,9 @@ class BatchEngine:
         """Handle one inbox item; False means stop."""
         if item is _STOP:
             return False
+        if isinstance(item, _Control):
+            item.run()
+            return True
         request, prompt, max_new_tokens, ignore_eos = item
         seq = Sequence(arrival=next(self._arrivals), prompt_ids=list(prompt),
                        max_new_tokens=max_new_tokens, ignore_eos=ignore_eos,
@@ -172,7 +203,10 @@ class BatchEngine:
             self._step()
 
     def _step(self) -> None:
-        step = self.scheduler.schedule()
+        # Named host ranges for B6 (4.5): a profiler attributes each GPU kernel to the range its
+        # launch happened in. Without an active profiler a range costs a few microseconds.
+        with record_function("bellows.schedule"):
+            step = self.scheduler.schedule()
         step_no = self.stats["steps"]
         for victim in step.preempted:
             self.stats["preemptions"] += 1
@@ -206,13 +240,18 @@ class BatchEngine:
                          free_blocks=self.pool.allocator.num_free,
                          rows=[[s.arrival, k, len(f), list(f)]
                                for s, k, f in zip(batch, kinds, feeds)])
-            logits = self.model.forward_batch(inputs)
+            role = ("mixed" if step.decode and step.prefill
+                    else "decode" if step.decode else "prefill")
+            with record_function(f"bellows.forward.{role}"):
+                logits = self.model.forward_batch(inputs)
             if tuple(logits.shape) != (len(batch), self.vocab_size):
                 raise RuntimeError(f"forward_batch returned logits of shape "
                                    f"{tuple(logits.shape)}, expected ({len(batch)}, "
                                    f"{self.vocab_size})")
-            # argmax returns the first maximal index: ties to the lowest id (ADR-010).
-            tokens = logits.argmax(dim=-1).tolist()
+            # argmax returns the first maximal index: ties to the lowest id (ADR-010). tolist()
+            # waits for the GPU, so the host's wait for the forward shows up in this range.
+            with record_function("bellows.sample"):
+                tokens = logits.argmax(dim=-1).tolist()
         except Exception as e:
             # One forward serves every sequence in it, so a failure fails them all (E5 holds per
             # step, not per request); the engine keeps serving the rest.
@@ -271,7 +310,9 @@ class BatchEngine:
                 item = self._inbox.get_nowait()
             except queue.Empty:
                 break
-            if item is not _STOP:
+            if isinstance(item, _Control):
+                item.done.set()  # not run: the engine is stopping; never leave a caller hanging
+            elif item is not _STOP:
                 request = item[0]
                 self._answer(request, Done(reason, error, request.t_submit, None,
                                            time.perf_counter()))
