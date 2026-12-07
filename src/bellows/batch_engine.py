@@ -1,3 +1,4 @@
+# Phase 4 (4.2, 2026-12-07): `static` passes through to the scheduler.
 """The continuous-batching engine thread (3.1–3.3): many requests share each forward.
 
 Spec: docs/specs/scheduler.md. Same caller-side contract as `bellows.engine.Engine` (submit,
@@ -33,7 +34,8 @@ class BatchRequest(Request):
 
 class BatchEngine:
     def __init__(self, model, *, max_len: int, eos_ids: Collection[int], kv_pool,
-                 max_batch: int = 16, token_budget: int | None = None, trace: bool = False):
+                 max_batch: int = 16, token_budget: int | None = None, trace: bool = False,
+                 static: bool = False):
         self.model = model
         self.max_len = max_len
         self.eos_ids = frozenset(int(i) for i in eos_ids)
@@ -42,7 +44,8 @@ class BatchEngine:
         self.pool = kv_pool
         # Budget defaults to max_len: with no chunked prefill any one sequence fits a step.
         self.scheduler = Scheduler(kv_pool, max_batch=max_batch,
-                                   token_budget=max_len if token_budget is None else token_budget)
+                                   token_budget=max_len if token_budget is None else token_budget,
+                                   static=static)
         self.stats = {"steps": 0, "preemptions": 0, "max_batch_seen": 0}
         # B1-batch §4 and B5 §4 read this; recording costs a dict per step, so it is opt-in.
         self.trace: list[dict] | None = [] if trace else None

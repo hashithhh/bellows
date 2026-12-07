@@ -9,7 +9,8 @@ thread owns model, pool and scheduler (ADR-009).
 
 ```python
 class Scheduler:
-    def __init__(self, pool: KVPool, *, max_batch: int = 16, token_budget: int): ...
+    def __init__(self, pool: KVPool, *, max_batch: int = 16, token_budget: int,
+                 static: bool = False): ...  # static: 4.2 baseline, see SC9
     def check(self, prompt_len: int, max_new_tokens: int) -> None: ...   # ValueError if never fits
     def add(self, seq: Sequence) -> None: ...
     def schedule(self) -> Step: ...      # reserves blocks; preempts; admits
@@ -18,7 +19,7 @@ class Scheduler:
 
 class BatchEngine:                       # same caller contract as bellows.engine.Engine
     def __init__(self, model, *, max_len, eos_ids, kv_pool, max_batch=16,
-                 token_budget=None, trace=False): ...
+                 token_budget=None, trace=False, static=False): ...
     start, stop, is_alive, submit        # submit also refuses what the pool/budget never holds
     stats: dict                          # steps, preemptions, max_batch_seen
     trace: list[dict] | None             # B1-batch §4, B5 §4 records
@@ -37,6 +38,7 @@ class Qwen3:
 | SC4 | Victim is the newest running; it requeues at its arrival position and resumes with prompt + streamed | `test_sc4…`, `test_sc5…` |
 | SC6 | `check` refuses what the pool or budget can never hold | `test_sc6…` |
 | SC7 | Random loads: all finish, pool ends empty, oldest never preempted while a younger runs, admitted = first k waiting, head at stop never eligible | `test_sc7…` (20 seeds), `test_sc8…` (they preempted) |
+| SC9 | `static=True` (4.2 naive static-batching baseline, 2026-12-07): no admission while any sequence is running (`admit_stop == "static"`); once the batch drains, the next one forms in one step in FCFS order under the same budget and block rules | `test_sc9…`, `test_sc10…` (random loads finish, pool ends empty), `tests/contract/test_batch_engine.py::test_b15…` (oracle-exact streams, no forward mixes prefill into a running batch) |
 | MB1 | `forward_batch` = each sequence's own `forward` up to rounding; single-sequence `forward` unchanged | `tests/contract/test_model_qwen3.py::test_mb1…` |
 | BE1–BE8 | Batch engine: oracle-exact under concurrency and preemption (resume fed prompt + streamed ids, token for token), mid-flight joins, EOS/length with exact stream and reason (EOS on the last allowed token is `eos`), one thread, per-step errors, validation and stop, timing order | `tests/contract/test_batch_engine.py` |
 | BE9–BE13 | The worker owns an immutable copy of each request's prompt, length and EOS flag; logits of the wrong shape fail the step; a dead worker closes admission and answers every accepted request with `error`, wherever it was (inbox, scheduler, or between); a busy inbox cannot hold back a step (each turn takes at most what was queued when it began); a preemption's time is when it happened and a forward's is just before the call | `test_b9…`–`test_b13…` |

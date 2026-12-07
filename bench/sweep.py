@@ -5,6 +5,8 @@ ignored) sent by `concurrency` closed-loop clients over loopback HTTP. Each arm 
 behind the real server, so every arm pays the same HTTP and SSE cost:
 
 - sequential: the Phase 1/2 `Engine`, one request at a time (the 1.4 baseline path, paged pool);
+- static: the same `BatchEngine` with `static=True` (4.2): a batch forms only when the last one
+  has fully drained, so nobody joins mid-flight (the naive static-batching baseline);
 - continuous: the Phase 3 `BatchEngine`, requests join and leave between steps.
 
 Run under scripts/measurement.py; one sample row per trial holds every (arm, concurrency)
@@ -22,7 +24,7 @@ import sys
 import time
 
 CONCURRENCY = (1, 2, 4, 8, 16, 32)
-ARMS = ("sequential", "continuous")
+ARMS = ("sequential", "static", "continuous")
 PROMPT = " hello" * 128
 PROMPT_IDS = (23811,) * 128      # checked on the pinned tokenizer before any cohort
 OUTPUT_TOKENS = 32
@@ -91,15 +93,16 @@ def build_engine(arm, model, pool, eos_ids):
     if arm == "sequential":
         from bellows.engine import Engine
         return Engine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool)
-    if arm == "continuous":
+    if arm in ("static", "continuous"):
         from bellows.batch_engine import BatchEngine
         return BatchEngine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool,
-                           max_batch=MAX_BATCH)
+                           max_batch=MAX_BATCH, static=arm == "static")
     raise ValueError(f"unknown arm {arm!r}")
 
 
 def arm_order(trial, arms):
-    """Forward on even trials, reversed on odd ones, so no arm always runs on a cooler GPU."""
+    """Forward on even trials, reversed on odd ones, so no arm always runs on a cooler GPU
+    (the B2 draft's sequential/static/continuous, then continuous/static/sequential)."""
     return tuple(arms) if trial % 2 == 0 else tuple(reversed(arms))
 
 

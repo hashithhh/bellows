@@ -367,3 +367,23 @@ def test_b14_changing_the_returned_id_cannot_duplicate_done(lively, lively_cases
     eng.stop()
     time.sleep(0.05)
     assert done.reason == "length" and req.events.empty()
+
+
+def test_b15_static_mode_never_mixes_prefill_into_a_running_batch(lively, lively_cases):
+    """4.2 baseline: same streams as continuous, but no forward has both a prefill and a decode
+    row (a batch forms only after the previous one drained) and a batch fills up to max_batch."""
+    eng = make(lively, 64, max_batch=4, static=True)
+    try:
+        cases = [(p, out) for p, out in lively_cases for _ in range(2)]
+        lengths = [8 + (5 * j) % (STEPS - 7) for j in range(len(cases))]
+        reqs = [(eng.submit(p, n, ignore_eos=True), out[:n])
+                for (p, out), n in zip(cases, lengths)]
+        for req, out in reqs:
+            tokens, done = drain(req)
+            assert done.reason == "length" and tokens == out
+        rows = [f["rows"] for f in forwards(eng)]
+        assert max(len(r) for r in rows) == 4
+        assert not any({row[1] for row in r} >= {"prefill", "decode"} for r in rows)
+        assert eng.pool.allocator.num_free == 64
+    finally:
+        eng.stop()

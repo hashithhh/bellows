@@ -192,3 +192,37 @@ def test_sc8_random_load_exercised_preemption():
     """sc7 means little if its loads never preempt: most seeds must."""
     counts = [simulate(seed) for seed in range(20)]
     assert sum(1 for n in counts if n > 0) >= 10, counts
+
+
+def test_sc9_static_admits_only_into_an_empty_batch():
+    """4.2 baseline: nothing joins a batch until all of it has finished; FCFS order is kept."""
+    s = sched_mod.Scheduler(pool(64), max_batch=3, token_budget=4096, static=True)
+    s.add(seq(0, 5, 2))
+    s.add(seq(1, 5, 4))
+    first = run_step(s)
+    assert [q.arrival for q in first.prefill] == [0, 1]
+    s.add(seq(2, 5, 1))
+    s.add(seq(3, 5, 1))
+    for _ in range(3):              # arrival 0 finishes after 2 tokens, arrival 1 after 4
+        step = run_step(s)
+        assert step.prefill == [] and step.admit_stop == "static"
+    assert s.running == [] and [q.arrival for q in s.waiting] == [2, 3]
+    step = run_step(s)              # the batch drained: the next one forms in a single step
+    assert [q.arrival for q in step.prefill] == [2, 3]
+    assert not s.has_work()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_sc10_static_random_loads_all_finish(seed):
+    rng = random.Random(seed)
+    s = sched_mod.Scheduler(pool(12, block_size=4), max_batch=4, token_budget=64, static=True)
+    for a in range(20):
+        s.add(seq(a, rng.randint(1, 12), rng.randint(1, 10)))
+    for _ in range(2000):
+        if not s.has_work():
+            break
+        was_running = bool(s.running)
+        step = run_step(s)
+        if was_running and not step.preempted:
+            assert step.prefill == []
+    assert not s.has_work() and s.pool.allocator.num_free == 12
