@@ -36,7 +36,7 @@ At 32 clients throughput stays flat: at most 16 sequences run at once, and the r
 | B2: throughput at 16 clients, continuous batching ÷ one request at a time (5 paired trials) | 3.01× / 3.03×; continuous ÷ static batching 1.14× / 1.14× |
 | B3 (commit `f7b54fc`), repeated as B7 (commit `8f6ff55`): sequences that fit in the same KV memory, paged ÷ padded (prompts cycling 512 / 768 / 1,024 / 1,280 tokens, 128 output tokens, admitted one at a time and kept resident, 5 rounds) | 2.00× / 2.00× both times (18 vs 9) |
 | B4: TTFT under open-loop arrivals at 2 / 4 / 8 requests/s (all 320 requests of 5 cohorts pooled per rate) | 82 / 161 ms; 267 / 4,034 ms; 3,371 / 7,892 ms |
-| B6: 32-step windows at batch 16 under the PyTorch profiler (5 windows; each figure is that metric's own p50 over the windows) | wall time 8.48 s; GPU active 1.11 s; decode 98.6% of GPU-active time; the scheduler's own time 6.0 ms |
+| B6: 32-step PyTorch profiler windows starting when 16 requests are running (5 windows; each figure is that metric's own p50 over the windows) | wall time 8.48 s; GPU active 1.11 s; decode 98.6% of GPU-active time; the scheduler's own time 6.0 ms |
 | B8: Bellows ÷ vLLM 0.34.0 at the same percentile (5 paired trials; latencies pool all requests, throughput is one value per cohort) | TTFT 2.53× / 2.06×; inter-token latency 10.1× / 9.7×; throughput 0.117× / 0.116× |
 | B9 (Phase 2, commit `c05c7b1`): TTFT with prefix caching off vs on, one request at a time, 640-token prompts sharing a 512-token prefix, 20 pairs | 55.2 vs 42.3 ms p50 |
 
