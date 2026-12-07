@@ -323,3 +323,12 @@ def test_preconditions_bind_verdict_to_its_attempt(tmp_path, monkeypatch):
     (borrowed / "verdict.json").write_bytes((g2 / "verdict.json").read_bytes())
     problems = b5.precondition_problems(root, "m", g1, borrowed)
     assert any("judged b1.json" in p for p in problems), problems
+
+
+def test_b5_accepts_a_pass_finalized_under_adr018():
+    assert b5.provisional_want({"provisional": "PASS"}) == "PASS"
+    assert b5.provisional_want({"provisional": "FAIL",
+                                "adr018": {"identity_failures_replaced": 7}}) == "FAIL"
+    assert b5.provisional_want({"provisional": "FAIL",
+                                "adr018": {"identity_failures_replaced": 0}}) == "PASS"
+    assert b5.provisional_want({"provisional": "FAIL"}) == "PASS"

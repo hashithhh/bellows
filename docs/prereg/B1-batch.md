@@ -165,10 +165,13 @@ Applies only to the **bf16 tier** of the G1 and G2 runs (§3). Nothing above is 
    and it stops at its own first EOS id with reason `eos`, or streams all 128 tokens with reason
    `length` if it has none. Tool: `scripts/b1_warm_judge.py RUN_DIR OUT_DIR` on the attempt's
    `captures.json`.
-3. The judge of clause 2 is required for every bf16 attempt, and must have scored that attempt's
-   `captures.json` (by hash) with the attempt's ε. §5's order then reads: INVALID (the measurement,
-   the attempt, or the judge: wrong captures, wrong ε, a non-finite O logit); FAIL (any failure
-   other than §8's identity clause, or the judge fails a stream); INVALID (a coverage miss);
-   else PASS. `python -m scripts.b1_batch_verdict RUN_DIR --mutants-log LOG --eos-judge
+3. The judge of clause 2 is required for every bf16 attempt. It must have scored that attempt's
+   `captures.json` (by hash) with the attempt's ε, from a clean checkout of the measured commit,
+   with the pinned model and gate inputs. §5's order then reads: INVALID (the measurement or the
+   attempt; then the judge: wrong captures, ε, code or inputs, a non-finite O logit); FAIL (any
+   failure other than §8's identity clause, or the judge fails a stream); INVALID (a coverage
+   miss); else PASS. If the attempt's recorded rules commit cannot be read, the verdict is
+   INVALID (finalize in a full clone). B5.md §1 accepts such a PASS: its precondition reads the
+   final `verdict.json`. `python -m scripts.b1_batch_verdict RUN_DIR --mutants-log LOG --eos-judge
    OUT_DIR/warm.json` applies this.
 4. The **strict (fp32)** tier keeps §8 unchanged.

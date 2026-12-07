@@ -140,7 +140,9 @@ EOS_ONLY = re.compile(r"^fail: gate-\d+: EOS check failed\b")
 
 def adr018_in_force(rules_sha, root=ROOT):
     """Whether docs/prereg/B1-batch.md at the attempt's recorded rules commit carries the ADR-018
-    amendment. A later amendment never re-scores an earlier attempt (B1-batch §6)."""
+    amendment. A later amendment never re-scores an earlier attempt (B1-batch §6).
+    Returns None when the recorded commit cannot be read (a shallow clone, say): the rules in
+    force are then unknown, and the caller must not fall back to either set."""
     if not rules_sha:
         return False
     try:
@@ -148,11 +150,11 @@ def adr018_in_force(rules_sha, root=ROOT):
                                f"{rules_sha}:docs/prereg/B1-batch.md"],
                               check=True, capture_output=True, text=True).stdout
     except subprocess.CalledProcessError:
-        return False
+        return None
     return bool(ADR018_HEADING.search(text))
 
 
-def eos_judge_problems(judge, captures_sha256, epsilon):
+def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None):
     """Why a scripts/b1_warm_judge.py result cannot stand as this attempt's judgment of its
     ignore_eos=false streams (ADR-018 clause 2). Returns (invalid, failing)."""
     if judge is None:
@@ -164,6 +166,13 @@ def eos_judge_problems(judge, captures_sha256, epsilon):
     if epsilon is None or summary.get("epsilon") != epsilon:
         invalid.append(f"the stream judge used ε {summary.get('epsilon')!r}, the attempt "
                        f"{epsilon!r}")
+    # R and the gate prompts come from the judge's checkout: it must be the measured code.
+    if not measured_commit or judge.get("git_sha") != measured_commit \
+            or judge.get("git_dirty") is not False:
+        invalid.append(f"the stream judge ran on {judge.get('git_sha')!r} (dirty "
+                       f"{judge.get('git_dirty')!r}), not the measured commit {measured_commit!r}")
+    if judge.get("input_problems") != []:
+        invalid.append(f"the stream judge's model or gate inputs: {judge.get('input_problems')!r}")
     if "o_nonfinite" not in summary or summary["o_nonfinite"]:
         invalid.append(f"oracle O gave non-finite logits: {summary.get('o_nonfinite')!r}")
     failing = ([] if summary.get("verdict") == "pass" and not summary.get("failing")
@@ -171,22 +180,25 @@ def eos_judge_problems(judge, captures_sha256, epsilon):
     return invalid, failing
 
 
-def apply_adr018(result, b1, judge, captures_sha256):
-    """ADR-018 (bf16, batch > 1), applied after §5: B1.md §8's identity clause gives way to the
-    judge of every ignore_eos=false stream by R and O. Validity first; then any other failure
-    stands; then the judge (a broken judge is INVALID, a failing one FAIL); then coverage."""
-    if result["verdict"] == "INVALID" or b1.get("tier") != "bf16":
-        return result
+def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None):
+    """ADR-018 (bf16, batch > 1), applied over §5: B1.md §8's identity clause gives way to the
+    judge of every ignore_eos=false stream by R and O. Order: INVALID (the measurement or the
+    attempt, then the judge itself); FAIL (any other failure, or the judge fails a stream);
+    INVALID (a coverage miss); else PASS."""
+    if result.get("invalid") or b1.get("tier") != "bf16":
+        return result  # an invalid measurement or attempt stays INVALID
     reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
-    if any(r.startswith("fail: ") and not EOS_ONLY.match(r) for r in reasons):
+    if any(r.startswith("invalid: ") for r in reasons):
         return result
     invalid, failing = eos_judge_problems(judge, captures_sha256,
-                                          (b1.get("summary") or {}).get("epsilon"))
+                                          (b1.get("summary") or {}).get("epsilon"),
+                                          measured_commit)
+    other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
     missed = [r for r in reasons if r.startswith("coverage missed")]
     replaced = [r for r in reasons if EOS_ONLY.match(r)]
     result["reasons"] = ([r for r in result["reasons"] if r not in replaced]
                          + [f"ADR-018: {r}" for r in invalid + failing])
-    result["verdict"] = ("INVALID" if invalid else "FAIL" if failing
+    result["verdict"] = ("INVALID" if invalid else "FAIL" if other or failing
                          else "INVALID" if missed else "PASS")
     result["adr018"] = {"identity_failures_replaced": len(replaced),
                         "judge": (judge or {}).get("summary")}
@@ -211,6 +223,7 @@ def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
         reasons.append(f"mutants survived: {score[0]}/{score[1]} killed")
     verdict = "INVALID" if invalid else provisional.get("verdict", "INVALID")
     return {"verdict": verdict, "reasons": reasons, "provisional": provisional.get("verdict"),
+            "invalid": invalid,
             "coverage_run": (b1.get("coverage") or {}).get("run"),
             "rules_sha": batch.get("rules_sha"), "git_sha": summary.get("git_sha"),
             "git_dirty": summary.get("git_dirty"),
@@ -258,11 +271,17 @@ def main(argv=None):
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
-    if adr018_in_force((b1.get("batch") or {}).get("rules_sha")):
+    in_force = adr018_in_force((b1.get("batch") or {}).get("rules_sha"))
+    if in_force is None:
+        result["verdict"] = "INVALID"
+        result["reasons"].append("the attempt's recorded B1 rules commit cannot be read here, so "
+                                 "the rules in force are unknown (finalize in a full clone)")
+    elif in_force:
         judge = (read_or_empty(args.eos_judge) or None) if args.eos_judge else None
         captures = args.run_dir / "captures.json"
         result = apply_adr018(result, b1, judge,
-                              file_sha256(captures) if captures.exists() else None)
+                              file_sha256(captures) if captures.exists() else None,
+                              summary.get("git_sha"))
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0

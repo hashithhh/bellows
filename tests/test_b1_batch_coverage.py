@@ -241,33 +241,44 @@ def test_adr018_replaces_only_the_identity_clause():
     eos = ["fail: gate-00: EOS check failed: {'ok': False}", "fail: gate-18: EOS check failed: {}"]
     b1 = {"tier": "bf16", "summary": {"invalid": [], "epsilon": 1.9},
           "batch_verdict": {"verdict": "FAIL", "reasons": eos, "provisional": True}}
-    good = {"captures_sha256": "c", "summary": {"verdict": "pass", "failing": [],
-                                               "epsilon": 1.9, "o_nonfinite": []}}
+    good = {"captures_sha256": "c", "git_sha": "m", "git_dirty": False, "input_problems": [],
+            "summary": {"verdict": "pass", "failing": [], "epsilon": 1.9, "o_nonfinite": []}}
+    bad_stream = {**good, "summary": {**good["summary"], "verdict": "fail",
+                                      "failing": ["gate-00"]}}
+    broken = {**good, "summary": {**good["summary"], "o_nonfinite": ["gate-3"]}}
 
-    def run(b1=b1, judge=good, verdict="FAIL", captures="c"):
-        reasons = list((b1.get("batch_verdict") or {}).get("reasons") or [])
-        return final.apply_adr018({"verdict": verdict, "reasons": reasons}, b1, judge,
-                                  captures)["verdict"]
+    def run(b1=b1, judge=good, captures="c", invalid=()):
+        provisional = (b1.get("batch_verdict") or {})
+        result = {"verdict": "INVALID" if invalid else provisional.get("verdict"),
+                  "reasons": list(provisional.get("reasons") or []), "invalid": list(invalid)}
+        return final.apply_adr018(result, b1, judge, captures, "m")["verdict"]
+
+    def with_reasons(verdict, extra):
+        return dict(b1, batch_verdict={"verdict": verdict, "provisional": True,
+                                       "reasons": eos + extra})
 
     assert run() == "PASS"
     assert run(judge=None) == "INVALID"                          # the judge is required
-    assert run(judge={**good, "summary": {**good["summary"], "verdict": "fail",
-                                          "failing": ["gate-00"]}}) == "FAIL"
+    assert run(judge=bad_stream) == "FAIL"
     assert run(captures="other") == "INVALID"                    # another attempt's judge
     assert run(judge={**good, "summary": {**good["summary"], "epsilon": 2.1}}) == "INVALID"
-    assert run(judge={**good, "summary": {**good["summary"], "o_nonfinite": ["gate-3"]}}) \
-        == "INVALID"                                             # a broken oracle
+    assert run(judge={**good, "git_sha": "x"}) == "INVALID"      # judged with other code
+    assert run(judge={**good, "git_dirty": True}) == "INVALID"
+    assert run(judge={**good, "input_problems": ["model"]}) == "INVALID"
+    assert run(judge=broken) == "INVALID"                        # a broken oracle
     assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
-    assert run(verdict="INVALID") == "INVALID"                   # validity first
+    assert run(invalid=["power"]) == "INVALID"                   # the measurement first
     passed = dict(b1, batch_verdict={"verdict": "PASS", "reasons": [], "provisional": True})
-    assert run(b1=passed, verdict="PASS") == "PASS"
-    assert run(b1=passed, verdict="PASS", judge=None) == "INVALID"  # a PASS needs the judge too
-    other = dict(b1, batch_verdict={"verdict": "FAIL", "provisional": True,
-                                    "reasons": eos + ["fail: gate-03: divergence at step 4"]})
+    assert run(b1=passed) == "PASS"
+    assert run(b1=passed, judge=None) == "INVALID"               # a PASS needs the judge too
+    other = with_reasons("FAIL", ["fail: gate-03: divergence at step 4"])
     assert run(b1=other) == "FAIL"                               # any other failure stands
-    uncovered = dict(b1, batch_verdict={"verdict": "FAIL", "provisional": True,
-                                        "reasons": eos + ["coverage missed: forward_with_16"]})
+    assert run(b1=other, judge=broken) == "INVALID"              # but a broken judge first
+    uncovered = with_reasons("INVALID", ["coverage missed: forward_with_16"])
     assert run(b1=uncovered) == "INVALID"                        # then coverage
+    assert run(b1=uncovered, judge=bad_stream) == "FAIL"         # correctness before coverage
+    attempt_invalid = with_reasons("INVALID", ["invalid: R non-finite"])
+    assert run(b1=attempt_invalid) == "INVALID"
 
 
 def test_adr018_applies_only_under_rules_that_carry_it_accepted():
@@ -282,4 +293,4 @@ def test_adr018_applies_only_under_rules_that_carry_it_accepted():
     assert not final.ADR018_HEADING.search("## Amendment (DRAFT, not in force) — ADR-018: x")
     assert final.ADR018_HEADING.search("## Amendment 2026-12-07 — ADR-018: x")
     assert not final.adr018_in_force(None)
-    assert not final.adr018_in_force("0" * 40)
+    assert final.adr018_in_force("0" * 40) is None             # unreadable: rules unknown

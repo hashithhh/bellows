@@ -19,6 +19,7 @@ its output is evidence for that decision, not a B1 result.
 import argparse
 import base64
 import hashlib
+import subprocess
 import json
 from pathlib import Path
 
@@ -127,6 +128,13 @@ def main(argv=None):
     result = judge(cases, r_score, o_score, args.epsilon, set(gpu.EOS_IDS))
     result["source_run"] = str(args.run_dir)
     # Binds the judgment to this attempt's recorded bytes, whatever path it is read from later.
+    # R and the gate come from this checkout: the finalizer requires it to be the measured code.
+    result["git_sha"] = subprocess.run(["git", "rev-parse", "HEAD"], cwd=gpu.ROOT, check=True,
+                                       capture_output=True, text=True).stdout.strip()
+    result["git_dirty"] = bool(subprocess.run(["git", "status", "--porcelain"], cwd=gpu.ROOT,
+                                              check=True, capture_output=True,
+                                              text=True).stdout.strip())
+    result["input_problems"] = gpu.input_problems(args.model_dir)
     result["captures_sha256"] = hashlib.sha256((args.run_dir / "captures.json").read_bytes()
                                                ).hexdigest()
     support.write_json(out / "warm.json", result)

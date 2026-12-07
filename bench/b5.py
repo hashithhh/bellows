@@ -377,6 +377,13 @@ def stream_check(run_dir, work, model_dir, cohorts):
 # --- driver -------------------------------------------------------------------------------------
 
 
+def provisional_want(verdict):
+    """The provisional verdict a final PASS may rest on: PASS, or under ADR-018 the FAIL it
+    replaced (the finalizer records how many §8 identity failures it replaced)."""
+    replaced = (verdict.get("adr018") or {}).get("identity_failures_replaced")
+    return "FAIL" if replaced and verdict.get("provisional") == "FAIL" else "PASS"
+
+
 def precondition_problems(root, model_dir, g1, g2):
     """B5 §1: both bf16 B1-batch runs PASS (their final verdict.json) at this engine commit and the
     matching settings, and the model is the pinned one. Checked before the GPU is used."""
@@ -402,8 +409,10 @@ def precondition_problems(root, model_dir, g1, g2):
         problems += [f"{name}: {p}" for p in measurement_problems(summary, "bf16")]
         judged = verdict.get("inputs_sha256") or {}
         want = {"verdict": ("PASS", verdict.get("verdict")),
-                "provisional verdict": ("PASS", verdict.get("provisional")),
-                "b1.json batch verdict": ("PASS", (b1.get("batch_verdict") or {}).get("verdict")),
+                # Under ADR-018 a provisional FAIL (§8 identity only) can finalize to PASS.
+                "provisional verdict": (provisional_want(verdict), verdict.get("provisional")),
+                "b1.json batch verdict": (provisional_want(verdict),
+                                          (b1.get("batch_verdict") or {}).get("verdict")),
                 # The final verdict judged exactly these files, not another attempt's.
                 "judged b1.json": (file_sha256(run_dir / "b1.json"), judged.get("b1.json")),
                 "judged summary.json": (file_sha256(run_dir / "summary.json"),
