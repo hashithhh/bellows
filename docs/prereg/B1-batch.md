@@ -163,8 +163,9 @@ Applies only to the **bf16 tier** of the G1 and G2 runs (§3). Nothing above is 
    up to its first EOS) is replaced, for the `ignore_eos=false` stream only, by: it is judged by R
    and by O like any stream (same ε, no divergence at or above ε, none incomplete or non-finite),
    and it stops at its own first EOS id with reason `eos`, or streams all 128 tokens with reason
-   `length` if it has none. Tool: `scripts/b1_warm_judge.py RUN_DIR OUT_DIR` on the attempt's
-   `captures.json`.
+   `length` if it has none. Tool, on the attempt's `captures.json`, from a clean checkout of the
+   measured commit: `scripts/with_gpu_lock.sh PYTHON -m scripts.b1_warm_judge RUN_DIR OUT_DIR
+   --model-dir MODEL_DIR --epsilon 1.9`.
 3. The judge of clause 2 is required for every bf16 attempt. It must have scored that attempt's
    `captures.json` (by hash) with the attempt's ε, from a clean checkout of the measured commit,
    with the pinned model and gate inputs. §5's order then reads: INVALID (the measurement or the

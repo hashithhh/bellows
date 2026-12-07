@@ -206,15 +206,17 @@ def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch
     judge of every ignore_eos=false stream by R and O. Order: INVALID (the measurement or the
     attempt, then the judge itself); FAIL (any other failure, or the judge fails a stream);
     INVALID (a coverage miss); else PASS."""
-    if result.get("invalid") or b1.get("tier") != "bf16":
-        return result  # an invalid measurement or attempt stays INVALID
-    reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
-    if any(r.startswith("invalid: ") for r in reasons):
+    if b1.get("tier") != "bf16":
         return result
+    reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
     invalid, failing = eos_judge_problems(judge, captures_sha256,
                                           (b1.get("summary") or {}).get("epsilon"),
                                           measured_commit, torch)
     invalid = list(parties) + invalid
+    if result.get("invalid") or any(r.startswith("invalid: ") for r in reasons):
+        # An invalid measurement or attempt stays INVALID; §5 still lists every reason.
+        result["reasons"] += [f"ADR-018: {r}" for r in invalid + failing]
+        return result
     other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
     missed = [r for r in reasons if r.startswith("coverage missed")]
     replaced = [r for r in reasons if EOS_ONLY.match(r)]

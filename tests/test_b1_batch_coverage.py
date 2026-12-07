@@ -276,6 +276,9 @@ def test_adr018_replaces_only_the_identity_clause():
     assert run(judge=broken) == "INVALID"                        # a broken oracle
     assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
     assert run(invalid=["power"]) == "INVALID"                   # the measurement first
+    kept = final.apply_adr018({"verdict": "INVALID", "reasons": [], "invalid": ["power"]}, b1,
+                              bad_stream, "c", "m", "2.15.0+cu132")
+    assert any("fail R or O" in r for r in kept["reasons"])      # every reason still listed
     passed = dict(b1, batch_verdict={"verdict": "PASS", "reasons": [], "provisional": True})
     assert run(b1=passed) == "PASS"
     assert run(b1=passed, judge=None) == "INVALID"               # a PASS needs the judge too
