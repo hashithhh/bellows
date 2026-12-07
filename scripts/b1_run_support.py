@@ -131,6 +131,11 @@ def run_party(evidence, backend, dtype, entry_point, arguments):
     evidence.mkdir(parents=True)  # never exist_ok: a party's evidence is written once
     start = harness.precision_settings(environment)
     write_json(evidence / "start.json", start)
+    # B1.md §2 pins the software; recorded per party, since a party's interpreter is its own.
+    from importlib import metadata
+
+    write_json(evidence / "packages.json", {name: metadata.version(name)
+                                            for name in ("torch", "transformers", "tokenizers")})
     problems = single_problems(start, "start", backend, dtype, harness)
     if problems:
         raise ValueError(f"D7 start read-back failed for {backend}: {problems}")

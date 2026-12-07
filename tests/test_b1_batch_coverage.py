@@ -270,6 +270,9 @@ def test_adr018_replaces_only_the_identity_clause():
     assert run(judge={**good, "packages": {**packages, "transformers": "5.27.0"}}) == "INVALID"
     assert run(judge={**good, "packages": {**packages, "torch": "2.16.0+cu132"}}) == "INVALID"
     assert run(judge={**good, "code_changed": True}) == "INVALID"
+    result = {"verdict": "FAIL", "reasons": list(eos), "invalid": []}
+    assert final.apply_adr018(result, b1, good, "c", "m", "2.15.0+cu132",
+                              ["party E ran on None"])["verdict"] == "INVALID"
     assert run(judge=broken) == "INVALID"                        # a broken oracle
     assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
     assert run(invalid=["power"]) == "INVALID"                   # the measurement first
@@ -299,3 +302,17 @@ def test_adr018_applies_only_under_rules_that_carry_it_accepted():
     assert final.ADR018_HEADING.search("## Amendment 2026-12-07 — ADR-018: x")
     assert not final.adr018_in_force(None)
     assert final.adr018_in_force("0" * 40) is None             # unreadable: rules unknown
+
+
+def test_party_packages_are_checked(tmp_path):
+    from scripts import b1_batch_verdict as final
+    from scripts import b1_run_support as support
+
+    for party in ("E", "R", "O"):
+        (tmp_path / "parties" / party).mkdir(parents=True)
+        support.write_json(tmp_path / "parties" / party / "packages.json", final.PINNED_PACKAGES)
+    assert final.party_package_problems(tmp_path) == []
+    (tmp_path / "parties" / "E" / "packages.json").unlink()
+    support.write_json(tmp_path / "parties" / "E" / "packages.json",
+                       {**final.PINNED_PACKAGES, "torch": "2.14.0"})
+    assert final.party_package_problems(tmp_path)

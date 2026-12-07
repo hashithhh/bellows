@@ -189,7 +189,18 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, to
     return invalid, failing
 
 
-def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch=None):
+def party_package_problems(run_dir):
+    """The E, R and O parties of the attempt itself ran on B1.md §2's pinned software."""
+    problems = []
+    for party in ("E", "R", "O"):
+        got = read_or_empty(Path(run_dir) / "parties" / party / "packages.json")
+        if got != PINNED_PACKAGES:
+            problems.append(f"party {party} ran on {got or None!r}, registered {PINNED_PACKAGES!r}")
+    return problems
+
+
+def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch=None,
+                 parties=()):
     """ADR-018 (bf16, batch > 1), applied over §5: B1.md §8's identity clause gives way to the
     judge of every ignore_eos=false stream by R and O. Order: INVALID (the measurement or the
     attempt, then the judge itself); FAIL (any other failure, or the judge fails a stream);
@@ -202,6 +213,7 @@ def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch
     invalid, failing = eos_judge_problems(judge, captures_sha256,
                                           (b1.get("summary") or {}).get("epsilon"),
                                           measured_commit, torch)
+    invalid = list(parties) + invalid
     other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
     missed = [r for r in reasons if r.startswith("coverage missed")]
     replaced = [r for r in reasons if EOS_ONLY.match(r)]
@@ -290,7 +302,8 @@ def main(argv=None):
         captures = args.run_dir / "captures.json"
         result = apply_adr018(result, b1, judge,
                               file_sha256(captures) if captures.exists() else None,
-                              summary.get("git_sha"), summary.get("pytorch"))
+                              summary.get("git_sha"), summary.get("pytorch"),
+                              party_package_problems(args.run_dir))
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0
