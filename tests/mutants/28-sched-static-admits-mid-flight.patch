@@ -1,0 +1,13 @@
+diff --git a/src/bellows/scheduler.py b/src/bellows/scheduler.py
+index 1072f9c..c787918 100644
+--- a/src/bellows/scheduler.py
++++ b/src/bellows/scheduler.py
+@@ -144,7 +144,7 @@ class Scheduler:
+         }
+         if step.preempted:
+             step.admit_stop = "preempted"
+-        elif self.static and busy:
++        elif False and self.static and busy:
+             step.admit_stop = "static"          # the current batch has not drained yet
+         else:
+             while True:

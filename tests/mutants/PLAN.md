@@ -102,6 +102,7 @@ Survivor 9 is unchanged.
 | 25-batch-eos-ignores-flag | `[batch-staggered]`, `[batch-all]`, BE4 |
 | 26-sched-admit-without-next-slot | SC2 boundary only. It changes when a request is admitted, not its tokens |
 | 27-sched-budget-charges-decode | SC3 boundary only, for the same reason |
+| 28-sched-static-admits-mid-flight | SC9, SC10, BE15 (Phase 4.2 static baseline). Tokens are unchanged, so B1 cannot see it |
 
 So the batch-path EOS mutants (23–25) are killed through the batch engine and server, which is
 the CPU EOS fallback B1-batch §6 (b) requires.
