@@ -85,3 +85,59 @@ def test_run_arm_serves_every_level(arm, tiny_checkpoint, monkeypatch):
     if arm != "sequential":
         assert results[4]["engine_stats"]["preemptions"] == 0
         assert 1 <= results[4]["engine_stats"]["max_batch_seen"] <= 4
+
+
+def test_sample_row_pairs_throughput_ratios_within_a_trial():
+    def r(tput):
+        return {"throughput_tok_s": tput, "ttft_p50_ms": 1.0, "ttft_p95_ms": 1.0,
+                "itl_p50_ms": None, "itl_p95_ms": None}
+    row = sweep.sample_row(0, False, {"sequential": {16: r(50.0)}, "static": {16: r(200.0)},
+                                      "continuous": {16: r(300.0), 32: r(310.0)}})
+    m = row["metrics"]
+    assert m["continuous_over_sequential_c16"] == 6.0
+    assert m["continuous_over_static_c16"] == 1.5
+    assert "continuous_over_sequential_c32" not in m and "continuous_c16_itl_p50_ms" not in m
+
+
+def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeypatch):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("httpx")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+    from bench import b4
+    from bench.b9 import serve
+    from fakes import IdCodec
+
+    codec = IdCodec()
+    monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 3)
+    monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
+    monkeypatch.setattr(sweep, "MAX_BATCH", 4)
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+    pool = KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+    engine = sweep.build_engine("continuous", model, pool, set())
+    engine.start()
+    url, server, thread, sock = serve(engine, codec)
+    try:
+        warmups, rows = b4.campaign(url, rates=(200.0, 50.0), seeds=(1, 2), warmup_seed=0,
+                                    count=6)
+    finally:
+        server.should_exit = True
+        thread.join(30)
+        sock.close()
+        engine.stop()
+    assert list(warmups) == [50.0, 200.0] and len(rows) == 2
+    for row in rows:
+        assert list(row) == [50.0, 200.0]
+        for r in row.values():
+            assert r["requests"] == 6 and len(r["lateness_ms"]) == 6
+            assert 1 <= r["max_outstanding"] <= 6
+    # Same seed, same schedule: the planned gaps do not depend on the server.
+    assert rows[0][50.0]["seed"] == 1
+    row = b4.sample_row(rows[0])["metrics"]
+    assert set(row) == {f"r{r}_{m}" for r in ("50", "200")
+                        for m in ("ttft_p50_ms", "ttft_p95_ms", "lateness_p95_ms")}
+    pooled = b4.pooled(rows)
+    assert pooled["50"]["n"] == 12 and pooled["200"]["ttft_p95_ms"] >= pooled["200"]["ttft_p50_ms"]

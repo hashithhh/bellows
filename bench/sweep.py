@@ -140,6 +140,13 @@ def sample_row(trial, warmup, results):
             if r["itl_p50_ms"] is not None:
                 metrics[f"{key}_itl_p50_ms"] = r["itl_p50_ms"]
                 metrics[f"{key}_itl_p95_ms"] = r["itl_p95_ms"]
+    # Paired within a trial (B2 draft): continuous / sequential is B2's ledger ratio.
+    for base in ("sequential", "static"):
+        if "continuous" in results and base in results:
+            for c, r in results["continuous"].items():
+                if c in results[base]:
+                    metrics[f"continuous_over_{base}_c{c}"] = (
+                        r["throughput_tok_s"] / results[base][c]["throughput_tok_s"])
     return {"trial": trial, "warmup": warmup, "metrics": metrics}
 
 
