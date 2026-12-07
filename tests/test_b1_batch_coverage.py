@@ -233,3 +233,99 @@ def test_finalizer_gives_a_skipped_workload_its_invalid_verdict(tmp_path):
     (tmp_path / "verdict.json").unlink()
     final.main([str(tmp_path), "--mutants-log", str(tmp_path / "absent.log")])
     assert support.read_json(tmp_path / "verdict.json")["verdict"] == "INVALID"
+
+
+def test_adr018_replaces_only_the_identity_clause():
+    from scripts import b1_batch_verdict as final
+
+    eos = ["fail: gate-00: EOS check failed: {'ok': False}", "fail: gate-18: EOS check failed: {}"]
+    b1 = {"tier": "bf16", "summary": {"invalid": [], "epsilon": 1.9},
+          "batch_verdict": {"verdict": "FAIL", "reasons": eos, "provisional": True}}
+    packages = dict(final.PINNED_PACKAGES)
+    good = {"captures_sha256": "c", "git_sha": "m", "git_dirty": False, "input_problems": [],
+            "packages": packages,
+            "summary": {"verdict": "pass", "failing": [], "epsilon": 1.9, "o_nonfinite": []}}
+    bad_stream = {**good, "summary": {**good["summary"], "verdict": "fail",
+                                      "failing": ["gate-00"]}}
+    broken = {**good, "summary": {**good["summary"], "o_nonfinite": ["gate-3"]}}
+
+    def run(b1=b1, judge=good, captures="c", invalid=()):
+        provisional = (b1.get("batch_verdict") or {})
+        result = {"verdict": "INVALID" if invalid else provisional.get("verdict"),
+                  "reasons": list(provisional.get("reasons") or []), "invalid": list(invalid)}
+        return final.apply_adr018(result, b1, judge, captures, "m", "2.15.0+cu132")["verdict"]
+
+    def with_reasons(verdict, extra):
+        return dict(b1, batch_verdict={"verdict": verdict, "provisional": True,
+                                       "reasons": eos + extra})
+
+    assert run() == "PASS"
+    assert run(judge=None) == "INVALID"                          # the judge is required
+    assert run(judge=bad_stream) == "FAIL"
+    assert run(captures="other") == "INVALID"                    # another attempt's judge
+    assert run(judge={**good, "summary": {**good["summary"], "epsilon": 2.1}}) == "INVALID"
+    assert run(judge={**good, "git_sha": "x"}) == "INVALID"      # judged with other code
+    assert run(judge={**good, "git_dirty": True}) == "INVALID"
+    assert run(judge={**good, "input_problems": ["model"]}) == "INVALID"
+    assert run(judge={**good, "packages": {**packages, "transformers": "5.27.0"}}) == "INVALID"
+    assert run(judge={**good, "packages": {**packages, "torch": "2.16.0+cu132"}}) == "INVALID"
+    assert run(judge={**good, "code_changed": True}) == "INVALID"
+    result = {"verdict": "FAIL", "reasons": list(eos), "invalid": []}
+    assert final.apply_adr018(result, b1, good, "c", "m", "2.15.0+cu132",
+                              ["party E ran on None"])["verdict"] == "INVALID"
+    assert run(judge=broken) == "INVALID"                        # a broken oracle
+    assert run(b1=dict(b1, tier="strict")) == "FAIL"             # fp32 keeps §8 identity
+    assert run(invalid=["power"]) == "INVALID"                   # the measurement first
+    kept = final.apply_adr018({"verdict": "INVALID", "reasons": [], "invalid": ["power"]}, b1,
+                              bad_stream, "c", "m", "2.15.0+cu132")
+    assert kept["verdict"] == "INVALID" and any("gate-00" in r for r in kept["reasons"])
+    assert not any("EOS check failed" in r for r in kept["reasons"])  # the replaced clause
+    passed = dict(b1, batch_verdict={"verdict": "PASS", "reasons": [], "provisional": True})
+    assert run(b1=passed) == "PASS"
+    assert run(b1=passed, judge=None) == "INVALID"               # a PASS needs the judge too
+    other = with_reasons("FAIL", ["fail: gate-03: divergence at step 4"])
+    assert run(b1=other) == "FAIL"                               # any other failure stands
+    assert run(b1=other, judge=broken) == "INVALID"              # but a broken judge first
+    uncovered = with_reasons("INVALID", ["coverage missed: forward_with_16"])
+    assert run(b1=uncovered) == "INVALID"                        # then coverage
+    assert run(b1=uncovered, judge=bad_stream) == "FAIL"         # correctness before coverage
+    attempt_invalid = with_reasons("INVALID", ["invalid: R non-finite"])
+    assert run(b1=attempt_invalid) == "INVALID"
+
+
+def test_adr018_applies_only_under_rules_that_carry_it_accepted():
+    import subprocess
+
+    from scripts import b1_batch_verdict as final
+
+    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    text = (final.ROOT / "docs/prereg/B1-batch.md").read_text()
+    assert final.adr018_in_force(head) == bool(final.ADR018_HEADING.search(text))
+    assert not final.ADR018_HEADING.search("## Amendment (DRAFT, not in force) — ADR-018: x")
+    assert final.ADR018_HEADING.search("## Amendment 2026-12-07 — ADR-018: x")
+    assert not final.adr018_in_force(None)
+    assert final.adr018_in_force("0" * 40) is None             # unreadable: rules unknown
+
+
+def test_party_packages_are_checked(tmp_path):
+    from scripts import b1_batch_verdict as final
+    from scripts import b1_run_support as support
+
+    for party in ("E", "R", "O"):
+        (tmp_path / "parties" / party).mkdir(parents=True)
+        support.write_json(tmp_path / "parties" / party / "packages.json", final.PINNED_PACKAGES)
+    assert final.party_package_problems(tmp_path) == []
+    (tmp_path / "parties" / "E" / "packages.json").unlink()
+    support.write_json(tmp_path / "parties" / "E" / "packages.json",
+                       {**final.PINNED_PACKAGES, "torch": "2.14.0"})
+    assert final.party_package_problems(tmp_path)
+
+
+def test_adr018_names_why_a_stream_fails():
+    from scripts import b1_batch_verdict as final
+
+    judge = {"summary": {"verdict": "fail", "failing": ["gate-01"]},
+             "prompts": [{"prompt": "gate-01", "eos_ok": False, "failing": []}]}
+    _, failing = final.eos_judge_problems(judge, None, None)
+    assert "did not stop at its own first EOS" in failing[0]
