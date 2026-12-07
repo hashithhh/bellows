@@ -1,0 +1,1 @@
+{"trial": 0, "warmup": false, "metrics": {"continuous_c16_throughput_tok_s": 109.76478256540588, "continuous_c16_ttft_p50_ms": 258.410724, "continuous_c16_ttft_p95_ms": 271.05364, "continuous_c16_itl_p50_ms": 140.430081, "continuous_c16_itl_p95_ms": 151.603809}}

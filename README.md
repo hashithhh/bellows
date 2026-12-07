@@ -4,7 +4,46 @@ A small LLM inference server in Python and PyTorch: paged KV cache, continuous b
 prefix caching, measured honestly. No custom kernels. It will be slower than vLLM; the claim is
 "I built the mechanism and measured it", never "faster than".
 
-Status: Phase 1 (baseline server) — not started. No performance number is valid until the
-correctness gate B1 passes.
+## Correctness first
+
+No performance number counts until batched output matches single-request greedy decoding (B1).
+At the commit every Phase 4 number below was measured on (`8f6ff55`), the strict fp32 gate
+passes with requests joining mid-flight (G1, 320 KV blocks) and under memory pressure with
+preemption (G2, 64 blocks), and the mutation check kills 28 of 28 seeded scheduler bugs.
+
+## Measured results (Phase 4)
+
+Bellows process: RTX 4050 Laptop GPU (6 GB) capped at 60 W with Dynamic Boost off, driver
+595.99.02, CUDA 13.2, PyTorch 2.15.0+cu132, Qwen3-0.6B (revision `c1899de`) in bf16, engine
+commit `8f6ff55`. Each measurement is pre-registered in `bench/prereg/` (the curve's one
+deviation is noted under it), and its data is in `results/` (B6's profiler traces are kept off
+git; see `results/b6-20261208-8f6ff55/TRACES.md`). Unless a row says otherwise, the workload is
+a 128-token prompt and 32 output tokens with 16 closed-loop clients.
+
+Throughput by number of clients (`results/curve41-n2-20261208-8f6ff55`, p50 of 2 trials per
+point; the registration says 1 trial, but the measurement harness requires at least 2):
+
+| Clients | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---|---|---|---|---|---|
+| Sequential, tok/s | 35.8 | 36.4 | 36.5 | 36.5 | 36.4 | 36.7 |
+| Continuous batching, tok/s | 36.3 | 53.4 | 75.2 | 95.1 | 110.4 | 110.6 |
+| Continuous, TTFT (p50 over 2 trials of each trial's request p50), ms | 42 | 59 | 80 | 132 | 255 | 4,763 |
+
+At 32 clients throughput stays flat: at most 16 sequences run at once, and the rest wait.
+
+| Measurement | Result (p50 / p95) |
+|---|---|
+| B2: throughput at 16 clients, continuous batching ÷ one request at a time (5 paired trials) | 3.01× / 3.03×; continuous ÷ static batching 1.14× / 1.14× |
+| B3 (commit `f7b54fc`), repeated as B7 (commit `8f6ff55`): sequences that fit in the same KV memory, paged ÷ padded (prompts cycling 512 / 768 / 1,024 / 1,280 tokens, 128 output tokens, admitted one at a time and kept resident, 5 rounds) | 2.00× / 2.00× both times (18 vs 9) |
+| B4: TTFT under open-loop arrivals at 2 / 4 / 8 requests/s (all 320 requests of 5 cohorts pooled per rate) | 82 / 161 ms; 267 / 4,034 ms; 3,371 / 7,892 ms |
+| B6: 32-step PyTorch profiler windows starting when 16 requests are running (5 windows; each figure is that metric's own p50 over the windows) | wall time 8.48 s; GPU active 1.11 s; decode 98.6% of GPU-active time; the scheduler's own time 6.0 ms |
+| B8: Bellows ÷ vLLM 0.34.0 at the same percentile (5 paired trials; latencies pool all requests, throughput is one value per cohort) | TTFT 2.53× / 2.06×; inter-token latency 10.1× / 9.7×; throughput 0.117× / 0.116× |
+| B9 (Phase 2, commit `c05c7b1`): TTFT with prefix caching off vs on, one request at a time, 640-token prompts sharing a 512-token prefix, 20 pairs | 55.2 vs 42.3 ms p50 |
+
+vLLM is a measured baseline here, not a target. For B8 vLLM ran in its own environment
+(PyTorch 2.14.0+cu130, CUDA 13.0) in eager mode with prefix caching off, and the same limits of
+16 sequences and 4,096 tokens per step. B6 profiles Bellows only: in the profiled windows Bellows' decode
+steps leave the GPU idle most of the time, which is consistent with the B8 gap but does not measure
+vLLM. The point of this project is the scheduler and the memory manager, measured honestly.
 
 Licensed under Apache-2.0 (see `LICENSE`).

@@ -1,0 +1,1 @@
+{"model_dir": "/home/hashithhh/.cache/bellows-models/qwen3-0.6b-c1899de", "samples": "/home/hashithhh/projects/bellows-pt/results/b2-20261208-8f6ff55/samples.jsonl", "details": "/home/hashithhh/projects/bellows-pt/results/b2-20261208-8f6ff55/details.json", "levels": [16], "arms": ["sequential", "static", "continuous"], "warmup": 0, "n": 5}
