@@ -144,13 +144,9 @@ timing (B2, B4, B5 own that). The ε calibration covered batches of 1, 4 and 16 
 transformers, not Bellows' packed batches; ε stays the registered number (B1.md §6), and a bf16
 failure at a margin near ε is reported with its margin, not reinterpreted.
 
-## Amendment (DRAFT, not in force) — ADR-018: bf16 `ignore_eos=false` streams at batch > 1
+## Amendment 2026-12-07 — ADR-018: bf16 `ignore_eos=false` streams at batch > 1
 
-**DRAFT — not in force until Hashith accepts ADR-018.** Prepared on branch `pt/3.4-adr018`; it
-lands on main only with his yes. On acceptance the heading becomes `## Amendment YYYY-MM-DD —
-ADR-018: ...` with his words recorded here; only that dated heading puts it in force
-(`scripts/b1_batch_verdict.py` `adr018_in_force`), and every attempt whose recorded rules commit
-lacks it stays scored under §6 as written. Evidence it rests on: uncounted bf16 dry runs
+**Accepted by Hashith 2026-12-07 (18:17 IST).** In force from the commit that adds this dated heading (`scripts/b1_batch_verdict.py` `adr018_in_force`); every attempt whose recorded rules commit lacks it stays scored under §6 as written. Evidence it rests on: uncounted bf16 dry runs
 at main `a7b7b81` (2026-12-07) failed only §8's identity clause (G1 7 prompts, G2 14), and the
 cache-off judge (`scripts/b1_warm_judge.py`) passed every `ignore_eos=false` stream against R and
 O (G1 104 allowed near-ties, largest 0.150; G2 94, largest 0.913; ε = 1.9; 0 failing).
