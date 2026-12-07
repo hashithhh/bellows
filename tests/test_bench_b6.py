@@ -60,7 +60,7 @@ def test_profiled_cohort_on_cpu_sees_the_engine_ranges(tiny_checkpoint, monkeypa
     codec = IdCodec()
     monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
     monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
-    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 3)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 12)
     monkeypatch.setattr(sweep, "REQUESTS", 8)
     monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
     monkeypatch.setattr(sweep, "MAX_BATCH", 4)
@@ -71,17 +71,19 @@ def test_profiled_cohort_on_cpu_sees_the_engine_ranges(tiny_checkpoint, monkeypa
     engine.start()
     url, server, thread, sock = serve(engine, codec)
     try:
-        b, elapsed_ms = b6.profiled_cohort(engine, url, tmp_path / "t.json", cuda=False)
+        b, window = b6.profiled_cohort(engine, url, tmp_path / "t.json", cuda=False, window=3,
+                                       full=2)
     finally:
         server.should_exit = True
         thread.join(30)
         sock.close()
         engine.stop()
-    assert elapsed_ms > 0
+    assert window["ms"] > 0 and window["steps"] >= 3
+    assert window["first_step"] + window["steps"] < engine.stats["steps"]  # a window, not all
     counts = b["host_range_counts"]
-    assert counts["bellows.schedule"] == counts["bellows.sample"] == engine.stats["steps"]
+    assert counts["bellows.schedule"] == counts["bellows.sample"] == window["steps"]
     assert sum(v for k, v in counts.items() if k.startswith("bellows.forward.")) == \
-        engine.stats["steps"]
+        window["steps"]
 
 
 def test_run_on_engine_thread_returns_and_reraises(tiny_checkpoint):

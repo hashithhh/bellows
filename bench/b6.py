@@ -18,10 +18,12 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from bench import sweep
 
 LEVEL = 16
+WINDOW_STEPS = 32           # proposed for registration (thread 2026-12-07)
 STOP_TIMEOUT_S = 900
 DEVICE_CATS = ("kernel", "gpu_memcpy", "gpu_memset")
 
@@ -93,30 +95,61 @@ def sample_row(b, elapsed_ms):
     return {"warmup": False, "metrics": m}
 
 
-def profiled_cohort(engine, url, trace_path, *, cuda):
-    """One cohort with the profiler on the engine thread; returns (breakdown, elapsed_ms)."""
+def profiled_cohort(engine, url, trace_path, *, cuda, window=None, full=None):
+    """One cohort; the profiler covers `window` consecutive engine steps once `full` requests
+    are running (both run on the engine thread, between steps). Returns (breakdown, window)
+    where window = {"steps", "first_step", "ms"} as the engine thread saw them.
+
+    Not the whole cohort: on 2026-12-07 one profiled 64-request cohort wrote a 4.5 GB trace whose
+    analysis took 11 GB of the laptop's 14 GB and was OOM-killed (kernel log, 22:14 IST).
+    """
+    import threading
+
     import torch
     from torch.profiler import ProfilerActivity, profile
 
+    window = WINDOW_STEPS if window is None else window
+    full = LEVEL if full is None else full
     activities = [ProfilerActivity.CPU] + ([ProfilerActivity.CUDA] if cuda else [])
     prof = profile(activities=activities, record_shapes=False, with_stack=False,
                    profile_memory=False)
+    seen = {}
 
     def start():
+        if len(engine.scheduler.running) < full:
+            return False                       # not steady yet: try again after the next step
         if cuda:
             torch.cuda.synchronize()
         prof.__enter__()
+        seen["first_step"], seen["t0"] = engine.stats["steps"], time.perf_counter()
+        return True
 
     def stop():
         if cuda:
             torch.cuda.synchronize()
+        seen["steps"] = engine.stats["steps"] - seen["first_step"]
+        seen["ms"] = (time.perf_counter() - seen["t0"]) * 1e3
         prof.__exit__(None, None, None)
 
-    engine.run_on_engine_thread(start)
-    result = sweep.cohort(url, LEVEL)
-    # Stopping processes every CUDA activity record of the cohort: the 2026-12-07 GPU dry run
-    # took over 60 s for one 64-request cohort, so this waits up to STOP_TIMEOUT_S.
-    engine.run_on_engine_thread(stop, timeout=STOP_TIMEOUT_S)
+    box = {}
+    client = threading.Thread(target=lambda: box.update(r=sweep.cohort(url, LEVEL)))
+    client.start()
+    deadline = time.monotonic() + sweep.DEADLINE_S
+    try:
+        while not engine.run_on_engine_thread(start):
+            if not client.is_alive() or time.monotonic() > deadline:
+                raise RuntimeError(f"never saw {full} running requests")
+            time.sleep(0.001)
+        while engine.stats["steps"] < seen["first_step"] + window:
+            if not client.is_alive():
+                raise RuntimeError("cohort ended inside the profiling window")
+            time.sleep(0.001)
+    finally:
+        if "first_step" in seen:
+            engine.run_on_engine_thread(stop, timeout=STOP_TIMEOUT_S)
+        client.join()
+    if "r" not in box:
+        raise RuntimeError("cohort failed")
     prof.export_chrome_trace(str(trace_path))
     events = json.loads(Path(trace_path).read_text())["traceEvents"]
     b = breakdown(events)
@@ -126,7 +159,7 @@ def profiled_cohort(engine, url, trace_path, *, cuda):
         raise RuntimeError(f"trace lacks the engine's host ranges: {sorted(names)}")
     if cuda and b["device_events"] == 0:
         raise RuntimeError("trace has no CUDA activity")
-    return b, result["elapsed_s"] * 1e3
+    return b, {k: seen[k] for k in ("steps", "first_step", "ms")}
 
 
 def party_entry(arguments):
@@ -153,10 +186,10 @@ def party_entry(arguments):
     try:
         sweep.cohort(url, LEVEL)  # unprofiled warm-up
         for i in range(config["n"]):
-            b, elapsed_ms = profiled_cohort(engine, url, traces / f"cohort-{i}.json", cuda=True)
-            rows.append({"cohort": i, "elapsed_ms": elapsed_ms, **b})
+            b, window = profiled_cohort(engine, url, traces / f"cohort-{i}.json", cuda=True)
+            rows.append({"cohort": i, "window": window, **b})
             with open(config["samples"], "a", encoding="utf-8") as out:
-                out.write(json.dumps(sample_row(b, elapsed_ms)) + "\n")
+                out.write(json.dumps(sample_row(b, window["ms"])) + "\n")
     finally:
         server.should_exit = True
         thread.join(30)
