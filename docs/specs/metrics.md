@@ -15,7 +15,7 @@ BatchEngine.metrics: EngineMetrics      # the Phase 1 Engine has none: GET /metr
 
 | Family | Type | Meaning |
 |---|---|---|
-| `bellows_queue_depth` | gauge | scheduler waiting list + inbox (not running) |
+| `bellows_queue_depth` | gauge | scheduler waiting list + requests in the inbox (not running, not control calls) |
 | `bellows_scheduler_batch_size` | gauge | sequences in the current step; 0 once idle |
 | `bellows_kv_cache_utilization_ratio` | gauge | allocated blocks / pool blocks |
 | `bellows_engine_time_to_first_token_seconds` | histogram | engine submit to first token, engine clock |

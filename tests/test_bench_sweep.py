@@ -77,15 +77,56 @@ def test_run_arm_serves_every_level(arm, tiny_checkpoint, monkeypatch):
     def make_pool():
         return KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
 
-    results = sweep.run_arm(arm, model, codec, set(), (1, 2, 4), make_pool)
+    warmups = {}
+    results = sweep.run_arm(arm, model, codec, set(), (1, 2, 4), make_pool, warmups=warmups)
     assert set(results) == {1, 2, 4}
     for r in results.values():
         assert r["requests"] == 8 and len(r["ttft_ms"]) == 8 and len(r["itl_ms"]) == 16
         assert r["throughput_tok_s"] > 0
-        assert len(r["reference_ids"]) == 3
+        assert "reference_ids" not in r          # B2 sends nothing beyond its cohorts
+        assert [len(x["token_ns"]) for x in r["records"]] == [3] * 8
+        assert not any(x["warmup"] for x in r["records"])
+    assert all(x["warmup"] for x in warmups[arm]["records"]) and len(warmups[arm]["records"]) == 8
     if arm != "sequential":
         assert results[4]["engine_stats"]["preemptions"] == 0
         assert 1 <= results[4]["engine_stats"]["max_batch_seen"] <= 4
+
+
+def test_run_arm_reference_stream_only_when_asked(tiny_checkpoint, monkeypatch):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("httpx")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+    from fakes import IdCodec
+
+    codec = IdCodec()
+    monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 3)
+    monkeypatch.setattr(sweep, "REQUESTS", 4)
+    monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
+    monkeypatch.setattr(sweep, "MAX_BATCH", 4)
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+
+    def make_pool():
+        return KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+
+    results = sweep.run_arm("continuous", model, codec, set(), (2,), make_pool, reference=True,
+                            token_budget=64)
+    assert len(results[2]["reference_ids"]) == 3
+
+
+def test_build_engine_passes_the_token_budget(tiny_checkpoint):
+    torch = pytest.importorskip("torch")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+    pool = KVPool(model.config, 8, block_size=4, dtype=model.dtype, device="cpu")
+    assert sweep.build_engine("continuous", model, pool, set(), 4096).scheduler.token_budget == 4096
+    assert sweep.build_engine("static", model, pool, set()).scheduler.token_budget == \
+        sweep.MAX_CONTEXT
 
 
 def test_sample_row_pairs_throughput_ratios_within_a_trial():
@@ -122,14 +163,17 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
     engine.start()
     url, server, thread, sock = serve(engine, codec)
     try:
+        calls = []
         warmups, rows = b4.campaign(url, rates=(200.0, 50.0), seeds=(1, 2), warmup_seed=0,
-                                    count=6)
+                                    count=6, on_cohort=lambda w, r: calls.append(1))
     finally:
         server.should_exit = True
         thread.join(30)
         sock.close()
         engine.stop()
-    assert list(warmups) == [50.0, 200.0] and len(rows) == 2
+    assert list(warmups) == [50.0, 200.0] and len(rows) == 2 and len(calls) == 6
+    rec = rows[0][50.0]["records"][0]
+    assert rec["scheduled_ns"] is not None and rec["send_ns"] >= rec["scheduled_ns"]
     for row in rows:
         assert list(row) == [50.0, 200.0]
         for r in row.values():
@@ -139,6 +183,7 @@ def test_b4_campaign_runs_poisson_cohorts_in_rate_order(tiny_checkpoint, monkeyp
     assert rows[0][50.0]["seed"] == 1
     row = b4.sample_row(rows[0])["metrics"]
     assert set(row) == {f"r{r}_{m}" for r in ("50", "200")
-                        for m in ("ttft_p50_ms", "ttft_p95_ms", "lateness_p95_ms")}
+                        for m in ("ttft_p50_ms", "ttft_p95_ms", "lateness_p50_ms",
+                                  "lateness_p95_ms")}
     pooled = b4.pooled(rows)
     assert pooled["50"]["n"] == 12 and pooled["200"]["ttft_p95_ms"] >= pooled["200"]["ttft_p50_ms"]

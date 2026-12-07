@@ -14,7 +14,7 @@ uvicorn = pytest.importorskip("uvicorn")
 fastapi = pytest.importorskip("fastapi")
 
 
-def fake_vllm(chunking):
+def fake_vllm(chunking, done=True):
     """chunking: token counts per chunk, e.g. [1, 1, 2] -> the third chunk carries two tokens."""
     from fastapi.responses import StreamingResponse
 
@@ -34,7 +34,8 @@ def fake_vllm(chunking):
                 yield "data: " + json.dumps({"choices": [{
                     "text": "x", "token_ids": ids,
                     "finish_reason": "length" if last else None}]}) + "\n\n"
-            yield "data: [DONE]\n\n"
+            if done:
+                yield "data: [DONE]\n\n"
         return StreamingResponse(gen(), media_type="text/event-stream")
     return app
 
@@ -67,6 +68,32 @@ def test_vllm_cohort_counts_tokens_and_coalesced_chunks(serve):
     assert r["token_ids"] == [[100, 101, 102, 103]] * 4
     assert len(r["itl_ms"]) == 4 * 3          # coalesced tokens share a timestamp: one 0 gap each
     assert sum(1 for g in r["itl_ms"] if g == 0) == 4
+
+
+def test_vllm_cohort_refuses_a_stream_without_done(serve):
+    url = serve(fake_vllm([1, 1, 1], done=False))
+    with pytest.raises(ExceptionGroup):
+        b8.vllm_cohort(url, 1, prompt_ids=(5,), output_tokens=3, count=1)
+
+
+def test_vllm_records_end_at_eof_and_keep_outcomes(serve):
+    url = serve(fake_vllm([1, 1, 1]))
+    r = b8.vllm_cohort(url, 1, prompt_ids=(5,), output_tokens=3, count=2)
+    for rec in r["records"]:
+        assert rec["outcome"] == "length" and rec["done_ns"] >= rec["token_ns"][-1]
+
+
+def test_comparison_divides_pooled_percentiles():
+    def cohort(ttft, itl, tput):
+        return {"ttft_ms": ttft, "itl_ms": itl, "throughput_tok_s": tput}
+    trials = [{"bellows": cohort([10, 20], [1, 3], 100.0), "vllm": cohort([5, 5], [1, 1], 400.0)},
+              {"bellows": cohort([30, 40], [5, 7], 300.0), "vllm": cohort([5, 10], [1, 2], 400.0)}]
+    c = b8.comparison(trials)
+    # Bellows TTFT pooled [10, 20, 30, 40]: p50 rank 2 -> 20, p95 rank 4 -> 40.
+    assert c["bellows"]["ttft_p50_ms"] == 20 and c["bellows"]["ttft_p95_ms"] == 40
+    assert c["vllm"]["ttft_p50_ms"] == 5 and c["vllm"]["ttft_p95_ms"] == 10
+    assert c["bellows_over_vllm"]["ttft_p50_ms"] == 4 and c["bellows_over_vllm"]["ttft_p95_ms"] == 4
+    assert c["bellows_over_vllm"]["throughput_p50_tok_s"] == 0.25
 
 
 def test_vllm_cohort_refuses_a_short_stream(serve):

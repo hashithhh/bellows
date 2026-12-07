@@ -60,6 +60,8 @@ def summarize_cohort(samples, output_tokens):
         "ttft_p50_ms": percentile(ttft, 0.50), "ttft_p95_ms": percentile(ttft, 0.95),
         "itl_p50_ms": percentile(itl, 0.50) if itl else None,
         "itl_p95_ms": percentile(itl, 0.95) if itl else None,
+        # Raw per-request records (B2: every request's timestamps and token count are kept).
+        "records": [s.record() for s in samples],
     }
 
 
@@ -89,14 +91,16 @@ def cohort(base_url, concurrency, *, prompt=None, prompt_ids=None, output_tokens
     return summarize_cohort(samples, workload.output_tokens)
 
 
-def build_engine(arm, model, pool, eos_ids):
+def build_engine(arm, model, pool, eos_ids, token_budget=None):
+    """token_budget None keeps the engine's default (max_len); B8 sets 4,096 (bench/prereg/B8.md)."""
     if arm == "sequential":
         from bellows.engine import Engine
         return Engine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool)
     if arm in ("static", "continuous"):
         from bellows.batch_engine import BatchEngine
         return BatchEngine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool,
-                           max_batch=MAX_BATCH, static=arm == "static")
+                           max_batch=MAX_BATCH, static=arm == "static",
+                           token_budget=token_budget)
     raise ValueError(f"unknown arm {arm!r}")
 
 
@@ -106,24 +110,33 @@ def arm_order(trial, arms):
     return tuple(arms) if trial % 2 == 0 else tuple(reversed(arms))
 
 
-def run_arm(arm, model, codec, eos_ids, levels, make_pool):
-    """Fresh pool, engine and server; one unrecorded warm-up cohort; then one cohort per level."""
+def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, reference=False,
+            token_budget=None):
+    """Fresh pool, engine and server; one warm-up cohort (not timed into the results, but its
+    records go to `warmups[arm]` when a dict is given); then one cohort per level.
+
+    reference=True (B8 only) streams one more request after the timed cohorts and keeps its
+    token ids: B8 compares vLLM's streams to it. B2 sends nothing beyond its two cohorts."""
     from bench.b9 import serve, stream
 
-    engine = build_engine(arm, model, make_pool(), eos_ids)
+    engine = build_engine(arm, model, make_pool(), eos_ids, token_budget)
     engine.start()
     url, server, thread, sock = serve(engine, codec)
     try:
-        cohort(url, max(levels))  # warm-up: allocator, kernels and HTTP paths
+        warm = cohort(url, max(levels))  # warm-up: allocator, kernels and HTTP paths
+        for record in warm["records"]:
+            record["warmup"] = True
+        if warmups is not None:
+            warmups[arm] = warm
         results = {}
         for c in levels:
             results[c] = cohort(url, c)
             if hasattr(engine, "stats"):
                 results[c]["engine_stats"] = dict(engine.stats)
-        # One stream's token ids, after the timed cohorts: B8 compares vLLM's streams to it.
-        _, tokens, _ = asyncio.run(stream(url, PROMPT, OUTPUT_TOKENS))
-        for r in results.values():
-            r["reference_ids"] = [t for t, _ in tokens]
+        if reference:
+            _, tokens, _ = asyncio.run(stream(url, PROMPT, OUTPUT_TOKENS))
+            for r in results.values():
+                r["reference_ids"] = [t for t, _ in tokens]
         return results
     finally:
         server.should_exit = True
@@ -172,18 +185,31 @@ def party_entry(arguments):
                       device="cuda")
 
     levels = tuple(config["levels"])
+    details = Path(config["details"])
     trials = []
     for trial in range(config["warmup"] + config["n"]):
         t0 = time.perf_counter_ns()
-        results = {arm: run_arm(arm, model, codec, set(EOS_IDS), levels, make_pool)
-                   for arm in arm_order(trial, config["arms"])}
+        warmups, results = {}, {}
+        try:
+            for arm in arm_order(trial, config["arms"]):
+                results[arm] = run_arm(arm, model, codec, set(EOS_IDS), levels, make_pool,
+                                       warmups=warmups, reference=config.get("reference", False),
+                                       token_budget=config.get("token_budget"))
+        except BaseException as e:
+            # Keep what finished: every earlier trial, and this trial's completed cohorts.
+            trials.append({"trial": trial, "error": repr(e), "warmup_cohorts": warmups,
+                           "results": {a: {str(c): r for c, r in v.items()}
+                                       for a, v in results.items()}})
+            details.write_text(json.dumps({"trials": trials}))
+            raise
         trials.append({"trial": trial, "warmup": trial < config["warmup"],
                        "wall_s": (time.perf_counter_ns() - t0) / 1e9,
+                       "warmup_cohorts": warmups,
                        "results": {a: {str(c): r for c, r in v.items()}
                                    for a, v in results.items()}})
         with open(config["samples"], "a", encoding="utf-8") as out:
             out.write(json.dumps(sample_row(trial, trial < config["warmup"], results)) + "\n")
-    Path(config["details"]).write_text(json.dumps({"trials": trials}))
+        details.write_text(json.dumps({"trials": trials}))
 
 
 def run(args):

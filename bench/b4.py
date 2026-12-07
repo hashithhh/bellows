@@ -1,4 +1,4 @@
-"""B4: TTFT under sustained offered load (bench/prereg/DRAFT-B4.md, unsigned).
+"""B4: TTFT under sustained offered load (bench/prereg/B4.md).
 
 The continuous arm of bench/sweep.py behind one server. For each rate in RATES (ascending), one
 warm-up cohort (seed WARMUP_SEED) and one measured cohort per seed in SEEDS, each REQUESTS
@@ -53,19 +53,30 @@ def cohort(base_url, rate, seed, *, count=None):
     # How many requests were in flight when each one was sent: the load the server really saw.
     spans = [(s.send_ns, s.done_ns) for s in samples]
     outstanding = [sum(1 for a, b in spans if a <= t < b) for t, _ in spans]
+    # summary["records"] keeps each request's scheduled and actual send, token and EOF times.
     summary.update(rate=rate, seed=seed, lateness_ms=lateness,
+                   lateness_p50_ms=sweep.percentile(lateness, 0.50),
                    lateness_p95_ms=sweep.percentile(lateness, 0.95),
                    outstanding_at_send=outstanding, max_outstanding=max(outstanding))
     return summary
 
 
-def campaign(url, rates=RATES, seeds=SEEDS, warmup_seed=WARMUP_SEED, count=None):
-    """Returns ({rate: warm-up summary}, [{rate: summary} per seed]), rates in ascending order."""
+def campaign(url, rates=RATES, seeds=SEEDS, warmup_seed=WARMUP_SEED, count=None,
+             on_cohort=None):
+    """Returns ({rate: warm-up summary}, [{rate: summary} per seed]), rates in ascending order.
+    on_cohort(warmups, rows) runs after every completed cohort, so a failure later in the campaign
+    leaves the finished cohorts' records on disk."""
     warmups, rows = {}, [{} for _ in seeds]
     for rate in sorted(rates):
         warmups[rate] = cohort(url, rate, warmup_seed, count=count)
+        for record in warmups[rate]["records"]:
+            record["warmup"] = True
+        if on_cohort:
+            on_cohort(warmups, rows)
         for i, seed in enumerate(seeds):
             rows[i][rate] = cohort(url, rate, seed, count=count)
+            if on_cohort:
+                on_cohort(warmups, rows)
     return warmups, rows
 
 
@@ -75,6 +86,7 @@ def sample_row(results):
         key = f"r{rate:g}"
         metrics[f"{key}_ttft_p50_ms"] = r["ttft_p50_ms"]
         metrics[f"{key}_ttft_p95_ms"] = r["ttft_p95_ms"]
+        metrics[f"{key}_lateness_p50_ms"] = r["lateness_p50_ms"]
         metrics[f"{key}_lateness_p95_ms"] = r["lateness_p95_ms"]
     return {"warmup": False, "metrics": metrics}
 
@@ -107,8 +119,26 @@ def party_entry(arguments):
     engine = sweep.build_engine("continuous", model, pool, set(EOS_IDS))
     engine.start()
     url, server, thread, sock = serve(engine, codec)
+    details = Path(config["details"])
+
+    def save(warmups, rows, **extra):
+        details.write_text(json.dumps({
+            **extra, "engine_stats": dict(engine.stats),
+            "warmups": {f"{r:g}": v for r, v in warmups.items()},
+            "rows": [{f"{r:g}": v for r, v in row.items()} for row in rows]}))
+
+    progress = {}
+
+    def on_cohort(warmups, rows):
+        progress.update(warmups=warmups, rows=rows)
+        save(warmups, rows, complete=False)
+
     try:
-        warmups, rows = campaign(url, rates=tuple(config["rates"]))
+        warmups, rows = campaign(url, rates=tuple(config["rates"]), on_cohort=on_cohort)
+    except BaseException as e:
+        save(progress.get("warmups", {}), progress.get("rows", []), complete=False,
+             error=repr(e))
+        raise
     finally:
         server.should_exit = True
         thread.join(30)
@@ -117,10 +147,7 @@ def party_entry(arguments):
     with open(config["samples"], "a", encoding="utf-8") as out:
         for row in rows:
             out.write(json.dumps(sample_row(row)) + "\n")
-    Path(config["details"]).write_text(json.dumps({
-        "pooled": pooled(rows), "engine_stats": dict(engine.stats),
-        "warmups": {f"{r:g}": v for r, v in warmups.items()},
-        "rows": [{f"{r:g}": v for r, v in row.items()} for row in rows]}))
+    save(warmups, rows, complete=True, pooled=pooled(rows))
 
 
 def run(args):

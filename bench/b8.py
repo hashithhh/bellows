@@ -1,4 +1,4 @@
-"""B8: the same load on vLLM and on Bellows (bench/prereg/DRAFT-B8.md, unsigned; ADR-006).
+"""B8: the same load on vLLM and on Bellows (bench/prereg/B8.md; ADR-006).
 
 Bellows side: the continuous arm of bench/sweep.py (a fresh party per trial). vLLM side: one
 `vllm serve` from the separate X2 environment (vLLM 0.34.0), launched per trial, driven by the
@@ -10,7 +10,9 @@ the server's `stream_interval` defaults to 1. A chunk may still carry several to
 server merges outputs a slow reader has not taken yet; those tokens share the chunk's receive
 time and are counted (`coalesced_chunks`), and a trial with any is reported, not hidden.
 
-ADR-006: the comparison is the measured ratio Bellows / vLLM per percentile. No "faster than".
+Both engines get the registered 4,096-token step budget. The ledger comparison (`comparison`) is
+computed from the raw observations of all measured trials: p50/p95 per engine, then Bellows / vLLM
+at each percentile. ADR-006: the measured ratio only. No "faster than".
 """
 
 import argparse
@@ -31,6 +33,7 @@ VLLM_PYTHON = Path.home() / "projects/bellows-codex/.venv/vllm-smoke/bin/python"
 SERVED_NAME = "Qwen/Qwen3-0.6B"
 LEVEL = 16
 READY_S = 300
+TOKEN_BUDGET = 4096
 
 
 def vllm_command(python, model_dir, port):
@@ -83,15 +86,20 @@ async def vllm_request(client, prompt_ids, output_tokens, request_id):
 
     body = {"model": SERVED_NAME, "prompt": list(prompt_ids), "max_tokens": output_tokens,
             "temperature": 0, "ignore_eos": True, "stream": True, "return_token_ids": True}
-    token_ns, ids, coalesced, finish = [], [], 0, None
+    token_ns, ids, coalesced, finish, done = [], [], 0, None, False
     async with asyncio.timeout(sweep.DEADLINE_S):
         send_ns = time.perf_counter_ns()
         async with client.stream("POST", "/v1/completions", json=body) as response:
             if response.status_code != 200:
                 raise ValueError(f"vLLM HTTP {response.status_code}")
+            # Read to the stream's EOF, as the Bellows client does: the cohort ends at the last
+            # EOF, not at the `[DONE]` frame before it.
             async for event, received_ns in vllm_frames(response):
-                if event is None:      # [DONE]
-                    break
+                if done:
+                    raise ValueError("vLLM sent a frame after [DONE]")
+                if event is None:
+                    done = True
+                    continue
                 choice = event["choices"][0]
                 delta = choice.get("token_ids") or []
                 if len(delta) > 1:
@@ -99,10 +107,10 @@ async def vllm_request(client, prompt_ids, output_tokens, request_id):
                 ids.extend(delta)
                 token_ns.extend([received_ns] * len(delta))
                 finish = choice.get("finish_reason") or finish
-    if len(ids) != output_tokens or finish != "length":
-        raise ValueError(f"vLLM streamed {len(ids)} tokens, finish {finish!r}")
-    return Sample(request_id, None, send_ns, tuple(token_ns), time.perf_counter_ns()), ids, \
-        coalesced
+        eof_ns = time.perf_counter_ns()
+    if not done or len(ids) != output_tokens or finish != "length":
+        raise ValueError(f"vLLM streamed {len(ids)} tokens, finish {finish!r}, [DONE] {done}")
+    return Sample(request_id, None, send_ns, tuple(token_ns), eof_ns), ids, coalesced
 
 
 async def vllm_frames(response):
@@ -146,6 +154,8 @@ def vllm_cohort(base_url, concurrency=LEVEL, *, prompt_ids=None, output_tokens=N
     summary = sweep.summarize_cohort([s for s, _, _ in out], len(out[0][1]))
     summary["coalesced_chunks"] = sum(c for _, _, c in out)
     summary["token_ids"] = [ids for _, ids, _ in out]
+    for record in summary["records"]:
+        record["outcome"] = "length"           # vllm_request accepts nothing else
     return summary
 
 
@@ -157,6 +167,26 @@ def ratios(bellows, vllm):
             key = f"{name}_{p}_ms"
             out[f"{key}_bellows_over_vllm"] = bellows[key] / vllm[key]
     out["throughput_bellows_over_vllm"] = bellows["throughput_tok_s"] / vllm["throughput_tok_s"]
+    return out
+
+
+def comparison(trials):
+    """The ledger values (B8.md): p50/p95 per engine over every measured trial's raw observations
+    (TTFT and inter-token gaps pooled, throughput one value per cohort), then Bellows / vLLM at
+    each corresponding percentile."""
+    out = {}
+    for engine in ("bellows", "vllm"):
+        cohorts = [t[engine] for t in trials]
+        ttft = [x for c in cohorts for x in c["ttft_ms"]]
+        itl = [x for c in cohorts for x in c["itl_ms"]]
+        tput = [c["throughput_tok_s"] for c in cohorts]
+        out[engine] = {"cohorts": len(cohorts), "ttft_n": len(ttft), "itl_n": len(itl)}
+        for p, q in (("p50", 0.50), ("p95", 0.95)):
+            out[engine][f"ttft_{p}_ms"] = sweep.percentile(ttft, q)
+            out[engine][f"itl_{p}_ms"] = sweep.percentile(itl, q)
+            out[engine][f"throughput_{p}_tok_s"] = sweep.percentile(tput, q)
+    out["bellows_over_vllm"] = {k: out["bellows"][k] / out["vllm"][k] for k in out["bellows"]
+                                if k.endswith(("_ms", "_tok_s"))}
     return out
 
 
@@ -188,7 +218,7 @@ def bellows_trial(root, work, model_dir, trial):
     config.write_text(json.dumps({
         "model_dir": str(model_dir), "samples": str(d / "samples.jsonl"),
         "details": str(d / "details.json"), "levels": [LEVEL], "arms": ["continuous"],
-        "warmup": 0, "n": 1}))
+        "warmup": 0, "n": 1, "token_budget": TOKEN_BUDGET, "reference": True}))
     evidence = d / "party"
     process = support.launch_party(root, "bench.sweep:party_entry", [str(config)],
                                    evidence=evidence, backend="mem_efficient", dtype="bf16",
@@ -198,6 +228,16 @@ def bellows_trial(root, work, model_dir, trial):
         str(LEVEL)]
 
 
+def engine_versions(python):
+    """Torch and CUDA as the vLLM process's own interpreter reports them (B8.md)."""
+    out = subprocess.run([str(python), "-c", "import json, torch, vllm; print(json.dumps({"
+                          "'torch': torch.__version__, 'cuda': torch.version.cuda, "
+                          "'vllm': vllm.__version__}))"],
+                         capture_output=True, text=True, check=True, timeout=300,
+                         env={**os.environ, "VLLM_NO_USAGE_STATS": "1"})
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
 def vllm_trial(work, model_dir, python, trial):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -205,10 +245,16 @@ def vllm_trial(work, model_dir, python, trial):
     command = vllm_command(python, model_dir, port)
     d = work / f"vllm-{trial}"
     d.mkdir()
-    (d / "command.json").write_text(json.dumps(command))
+    (d / "command.json").write_text(json.dumps(
+        {"command": command, "versions": engine_versions(python)}))
     with vllm_server(command, d / "vllm.log", port) as url:
-        vllm_cohort(url)                       # warm-up
-        return vllm_cohort(url)
+        warm = vllm_cohort(url)
+        for record in warm["records"]:
+            record["warmup"] = True
+        (d / "warmup.json").write_text(json.dumps(warm))
+        measured = vllm_cohort(url)
+        (d / "measured.json").write_text(json.dumps(measured))
+        return measured
 
 
 def run(args):
@@ -225,10 +271,14 @@ def run(args):
             got[engine] = (bellows_trial(root, work, args.model_dir, trial) if engine == "bellows"
                            else vllm_trial(work, args.model_dir, args.vllm_python, trial))
         r = row(got["bellows"], got["vllm"])
-        trials.append({"trial": trial, "order": order, "metrics": r["metrics"]})
+        trials.append({"trial": trial, "order": order, "metrics": r["metrics"],
+                       "bellows": got["bellows"], "vllm": got["vllm"]})
         with samples.open("a", encoding="utf-8") as out:
             out.write(json.dumps(r) + "\n")
-    (run_dir / "details.json").write_text(json.dumps({"trials": trials}, indent=1))
+        # Rewritten after every trial, so a failed later trial leaves the finished ones on disk.
+        (run_dir / "details.json").write_text(json.dumps({"trials": trials}))
+    (run_dir / "details.json").write_text(json.dumps({"comparison": comparison(trials),
+                                                      "trials": trials}))
 
 
 def main(argv=None):
@@ -250,7 +300,7 @@ def main(argv=None):
     measured = vllm_trial(args.out, args.model_dir, args.vllm_python, 0)
     (args.out / "vllm-cohort.json").write_text(json.dumps(measured))
     print(json.dumps({k: v for k, v in measured.items()
-                      if k not in ("ttft_ms", "itl_ms", "token_ids")}))
+                      if k not in ("ttft_ms", "itl_ms", "token_ids", "records")}))
     return 0
 
 
