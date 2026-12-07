@@ -326,7 +326,9 @@ def test_b12_busy_inbox_does_not_hold_back_the_running_step(lively, lively_cases
                 extra["left"] -= 1
                 request = batch_mod.BatchRequest(10_000 + extra["left"], list(prompt), 1, True,
                                                  time.perf_counter())
-                inbox.put((request, tuple(prompt), 1, True))
+                with eng._lock:
+                    eng._queued += 1                 # as submit() counts it
+                inbox.put((request, tuple(prompt), 1, True, time.perf_counter_ns()))
             return item
 
         inbox.get_nowait = refilling
@@ -367,3 +369,135 @@ def test_b14_changing_the_returned_id_cannot_duplicate_done(lively, lively_cases
     eng.stop()
     time.sleep(0.05)
     assert done.reason == "length" and req.events.empty()
+
+
+def test_b15_static_mode_never_mixes_prefill_into_a_running_batch(lively, lively_cases):
+    """4.2 baseline: same streams as continuous, but no forward has both a prefill and a decode
+    row (a batch forms only after the previous one drained) and a batch fills up to max_batch."""
+    eng = make(lively, 64, max_batch=4, static=True)
+    try:
+        cases = [(p, out) for p, out in lively_cases for _ in range(2)]
+        lengths = [8 + (5 * j) % (STEPS - 7) for j in range(len(cases))]
+        reqs = [(eng.submit(p, n, ignore_eos=True), out[:n])
+                for (p, out), n in zip(cases, lengths)]
+        for req, out in reqs:
+            tokens, done = drain(req)
+            assert done.reason == "length" and tokens == out
+        rows = [f["rows"] for f in forwards(eng)]
+        assert max(len(r) for r in rows) == 4
+        assert not any({row[1] for row in r} >= {"prefill", "decode"} for r in rows)
+        assert eng.pool.allocator.num_free == 64
+    finally:
+        eng.stop()
+
+
+def gated_forward(model, monkeypatch):
+    """forward_batch that waits for `gate` on its first call and reports `entered`."""
+    real = model.forward_batch
+    gate, entered = threading.Event(), threading.Event()
+
+    def gated(batch):
+        entered.set()
+        gate.wait(TIMEOUT)
+        return real(batch)
+
+    monkeypatch.setattr(model, "forward_batch", gated)
+    return gate, entered
+
+
+def test_b16_ttft_metric_uses_the_engines_submit_time(lively, lively_cases, monkeypatch):
+    """review of PR 3: the TTFT histogram must not read the caller's mutable request."""
+    gate, entered = gated_forward(lively, monkeypatch)
+    eng = make(lively, 64)
+    try:
+        req = eng.submit(lively_cases[0][0], 3, ignore_eos=True)
+        assert entered.wait(TIMEOUT)
+        req.t_submit = "not a time"            # a caller edit while the forward runs
+        gate.set()
+        tokens, done = drain(req)
+        assert done.reason == "length" and len(tokens) == 3
+        text = eng.metrics.render()
+        assert "bellows_engine_time_to_first_token_seconds_count 1" in text
+        ttft_sum = float(text.split("bellows_engine_time_to_first_token_seconds_sum ")[1].split()[0])
+        assert 0 <= ttft_sum < TIMEOUT
+    finally:
+        gate.set()
+        eng.stop()
+
+
+def gauges(eng):
+    out = {}
+    for line in eng.metrics.render().splitlines():
+        if line.startswith(("bellows_queue_depth ", "bellows_scheduler_batch_size ",
+                            "bellows_kv_cache_utilization_ratio ")):
+            name, value = line.split()
+            out[name] = float(value)
+    return out
+
+
+def test_b17_failed_step_leaves_idle_gauges(lively, lively_cases, monkeypatch):
+    monkeypatch.setattr(lively, "forward_batch", lambda batch: (_ for _ in ()).throw(
+        RuntimeError("boom")))
+    eng = make(lively, 64)
+    try:
+        _, done = drain(eng.submit(lively_cases[0][0], 4, ignore_eos=True))
+        assert done.reason == "error"
+        assert gauges(eng) == {"bellows_queue_depth": 0.0, "bellows_scheduler_batch_size": 0.0,
+                               "bellows_kv_cache_utilization_ratio": 0.0}
+    finally:
+        eng.stop()
+
+
+def test_b18_queue_depth_counts_requests_not_control_calls(lively, lively_cases, monkeypatch):
+    gate, entered = gated_forward(lively, monkeypatch)
+    eng = make(lively, 64)
+    try:
+        req = eng.submit(lively_cases[0][0], 1, ignore_eos=True)   # one step: the last
+        assert entered.wait(TIMEOUT)
+        caller = threading.Thread(target=eng.run_on_engine_thread, args=(lambda: None,))
+        caller.start()
+        time.sleep(0.05)                       # the control call waits in the inbox
+        gate.set()
+        drain(req)
+        caller.join(TIMEOUT)
+        assert gauges(eng)["bellows_queue_depth"] == 0.0
+    finally:
+        gate.set()
+        eng.stop()
+
+
+def test_b19_stopped_engine_reports_idle_gauges(lively, lively_cases, monkeypatch):
+    """round 2: stop() with requests in flight must not leave /metrics showing them."""
+    gate, entered = gated_forward(lively, monkeypatch)
+    eng = make(lively, 64)
+    try:
+        running = eng.submit(lively_cases[0][0], 4, ignore_eos=True)
+        assert entered.wait(TIMEOUT)
+        queued = eng.submit(lively_cases[1][0], 4, ignore_eos=True)   # waits in the inbox
+    finally:
+        eng._stopping.set()
+        gate.set()
+        eng.stop()
+    for r in (running, queued):
+        drain(r)
+    assert gauges(eng) == {"bellows_queue_depth": 0.0, "bellows_scheduler_batch_size": 0.0,
+                           "bellows_kv_cache_utilization_ratio": 0.0}
+
+
+def test_b20_on_step_runs_after_every_step_and_a_failing_hook_is_dropped(lively, lively_cases):
+    eng = make(lively, 64)
+    seen = []
+    try:
+        eng.run_on_engine_thread(lambda: setattr(eng, "on_step", lambda e: seen.append(
+            e.stats["steps"])))
+        tokens, _ = drain(eng.submit(lively_cases[0][0], 3, ignore_eos=True))
+        assert seen == [1, 2, 3]                 # at the end of each of the 3 steps
+
+        def bad(e):
+            raise ValueError("hook")
+        eng.run_on_engine_thread(lambda: setattr(eng, "on_step", bad))
+        tokens, done = drain(eng.submit(lively_cases[1][0], 3, ignore_eos=True))
+        assert done.reason == "length" and len(tokens) == 3
+        assert eng.on_step is None and isinstance(eng.on_step_error, ValueError)
+    finally:
+        eng.stop()

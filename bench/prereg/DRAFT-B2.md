@@ -1,5 +1,7 @@
 # DRAFT B2 · Throughput at concurrency 16
 
+> **Decided 2026-12-07 (Hashith, as recommended):** KV pool 320 blocks × 16 tokens for every batched arm (16 running × 10 blocks = 160, so no preemption; B2 measures scheduling, B5 covers preemption). This draft is still unsigned as a whole; registration needs his sign-off.
+
 Phase 4. Hashith signs the final method and commands before any run. Thresholds
 come from the Master Progress ledger.
 
@@ -34,7 +36,8 @@ new arrivals while the batch runs. Continuous batching may admit between
 steps. The 16-client closed-loop policy, route, prompt, output budget and
 hardware apply to every arm, including the sequential arm. Use the same
 model code and serving route. Disable reusable prefixes and speculative
-decoding. Use a maximum context of 2,048 and cap each batched arm at 16.
+decoding. Use a maximum context of 2,048 and cap each batched arm at 16. Every arm
+uses a pool of 320 KV blocks of 16 tokens.
 
 Each cohort sends 64 requests using `" hello" * 128` (128 input IDs, all
 `23811`) and takes exactly 32 output tokens with EOS ignored. Each request

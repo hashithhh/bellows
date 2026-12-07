@@ -57,6 +57,8 @@ MUTANTS = {
  "25-batch-eos-ignores-flag": [(B, "            if token in self.eos_ids and not s.ignore_eos:", "            if token in self.eos_ids:")],
  "26-sched-admit-without-next-slot": [(S, "                if self.blocks_for(n + 1) > free.num_free:", "                if self.blocks_for(n) > free.num_free:")],
  "27-sched-budget-charges-decode": [(S, "        budget = self.token_budget\n", "        budget = self.token_budget - len(step.decode)\n")],
+ "28-sched-static-admits-mid-flight": [(S, "        elif self.static and busy:", "        elif False and self.static and busy:")],
+ "29-metrics-bucket-exclusive": [("src/bellows/metrics.py", "            if value <= bound:", "            if value < bound:")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:

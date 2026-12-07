@@ -1,5 +1,7 @@
 # DRAFT B7 · Repeat B2 and B3 on the open model
 
+> **Decided 2026-12-07 (Hashith, as recommended):** B7 is a fresh, independent replication of B2 and B3 on Qwen3-0.6B (new run ids, same thresholds); the Crucible comparison moves to Phase 5 with its adapter (ADR-016). This draft is still unsigned as a whole; registration needs his sign-off.
+
 Phase 4. The ledger's ≥0.5B constraint is satisfied by Qwen3-0.6B. The ledger
 still refers to a Crucible comparison. ADR-016 places its adapter in Phase 5.
 Confirm at sign-off that B7 records an independent replication on Qwen before

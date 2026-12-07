@@ -1,8 +1,8 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index d5ec116..9cb3fbb 100644
+index ceaeae4..befe213 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -308,7 +308,7 @@ class Qwen3(torch.nn.Module):
+@@ -328,7 +328,7 @@ class Qwen3(torch.nn.Module):
          """Final-norm hidden states [sum T, hidden] for (input_ids, cache or None) pairs."""
          starts = []
          for ids, cache in batch:

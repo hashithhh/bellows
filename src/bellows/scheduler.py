@@ -1,3 +1,4 @@
+# Phase 4 (4.2, 2026-12-07): `static` mode, the naive static-batching baseline.
 """Continuous-batching policy: which sequences run in the next step (3.1, 3.3).
 
 Spec: docs/specs/scheduler.md. Pure bookkeeping over the KV pool: no model, no thread. The batch
@@ -14,6 +15,11 @@ Policy (bench/prereg/B5.md §2; ADR-013; constants proposed as ADR-019):
   always fits the pool alone (Scheduler.check refuses anything bigger), so it always progresses.
 - No admission in a step that preempted: the blocks just freed belong to the sequences that
   were already running.
+
+`static=True` is the naive static-batching baseline (4.2), not a policy Bellows serves with: a
+batch is admitted only when nothing is running, and nothing joins it until every member has
+finished. Same pool, same forward, same FCFS order; only mid-flight joins are switched off, so
+B2's continuous/static ratio measures exactly what joining between steps buys.
 """
 
 from __future__ import annotations
@@ -68,7 +74,7 @@ class Step:
 
 
 class Scheduler:
-    def __init__(self, pool, *, max_batch: int = 16, token_budget: int):
+    def __init__(self, pool, *, max_batch: int = 16, token_budget: int, static: bool = False):
         if max_batch < 1 or token_budget < 1:
             raise ValueError("max_batch and token_budget must be at least 1")
         self.pool = pool
@@ -78,6 +84,7 @@ class Scheduler:
         # wait behind a full batch of decodes forever. Set to max context, so with no chunked
         # prefill (ADR-014) any single sequence fits a step.
         self.token_budget = token_budget
+        self.static = static
         self.waiting: list[Sequence] = []   # sorted by arrival
         self.running: list[Sequence] = []   # sorted by arrival
 
@@ -123,6 +130,7 @@ class Scheduler:
                 seq.cache.reserve(1)
                 step.decode.append(seq)
         budget = self.token_budget
+        busy = bool(self.running)               # before this step's admissions
         head = self.waiting[0] if self.waiting else None
         step.snapshot = {
             "waiting": [s.arrival for s in self.waiting],
@@ -134,6 +142,8 @@ class Scheduler:
         }
         if step.preempted:
             step.admit_stop = "preempted"
+        elif self.static and busy:
+            step.admit_stop = "static"          # the current batch has not drained yet
         else:
             while True:
                 if not self.waiting:

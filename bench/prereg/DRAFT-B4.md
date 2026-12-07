@@ -1,5 +1,7 @@
 # DRAFT B4 · TTFT under sustained offered load
 
+> **Decided 2026-12-07 (Hashith, as recommended):** the 120 s stream limit counts from the actual send, the same boundary as TTFT; send lateness against the schedule is recorded separately. This draft is still unsigned as a whole; registration needs his sign-off.
+
 Phase 4. Follow the [B2 shared environment and validity](DRAFT-B2.md). Freeze
 this workload and request handling before running.
 
@@ -19,7 +21,7 @@ token frames. TTFT includes time after the actual client send, including
 server queue time. Also retain schedule-to-send lateness so the offered load
 is checkable. Coalesced token frames share one receive timestamp. Require 64
 successful streams per cohort with 32 valid tokens and `length` termination.
-The stream must close within 120 seconds of its planned arrival. Record any
+The stream must close within 120 seconds of its actual send. Record any
 unfinished or failed requests and stop the campaign if one occurs.
 
 Report p50/p95 TTFT over all 320 valid measured observations per rate, and

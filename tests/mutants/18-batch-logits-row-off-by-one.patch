@@ -1,10 +1,10 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index d5ec116..a4aa4d1 100644
+index ceaeae4..cb578a4 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -300,7 +300,7 @@ class Qwen3(torch.nn.Module):
-         for ids, _ in batch:
-             self.check_ids(ids)
+@@ -320,7 +320,7 @@ class Qwen3(torch.nn.Module):
+             with _role_range(ids.numel(), len(cache) > 0):   # per-request GPU min/max
+                 self.check_ids(ids)
          x = self._hidden(batch)
 -        last = torch.tensor([n - 1 for n in itertools.accumulate(ids.numel() for ids, _ in batch)],
 +        last = torch.tensor([max(n - 2, 0) for n in itertools.accumulate(ids.numel() for ids, _ in batch)],

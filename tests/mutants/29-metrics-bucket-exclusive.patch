@@ -1,0 +1,13 @@
+diff --git a/src/bellows/metrics.py b/src/bellows/metrics.py
+index 4ede666..d42cefc 100644
+--- a/src/bellows/metrics.py
++++ b/src/bellows/metrics.py
+@@ -33,7 +33,7 @@ class Histogram:
+         self.count += 1
+         self.sum += value
+         for i, bound in enumerate(self.bounds):
+-            if value <= bound:                 # `le` is inclusive
++            if value < bound:                 # `le` is inclusive
+                 self.counts[i] += 1
+                 return                         # above every bound: only +Inf (= count) has it
+ 
