@@ -104,6 +104,9 @@ def main(argv=None):
     # R and the gate come from this checkout: the finalizer requires it to be the measured code.
     # Taken before anything is written; tracked files only, since results/ holds untracked runs.
     code = code_state()
+    # Inputs checked before they are used and again after both parties ran (start and end, as
+    # measurement.py checks its environment), so a file swapped mid-run cannot pass.
+    inputs_at_start = gpu.input_problems(args.model_dir)
 
     run = json.loads((args.run_dir / "b1.json").read_text())
     # Also batch runs with the cache off (docs/prereg/B1-batch.md §6): there the second stream
@@ -146,7 +149,8 @@ def main(argv=None):
     result.update(code)
     # Checked again at the end, as measurement.py does: R and O ran from this live checkout.
     result["code_changed"] = code_state() != code
-    result["input_problems"] = gpu.input_problems(args.model_dir)
+    result["input_problems"] = ([f"start: {x}" for x in inputs_at_start]
+                                + [f"end: {x}" for x in gpu.input_problems(args.model_dir)])
     result["captures_sha256"] = hashlib.sha256(raw).hexdigest()
     # B1.md §2 pins the software; the parties run on this interpreter.
     result["packages"] = {name: metadata.version(name)
