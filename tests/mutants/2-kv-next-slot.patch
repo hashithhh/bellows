@@ -1,5 +1,5 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index 9f6a481..e87741c 100644
+index ceaeae4..8d2ea7d 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
 @@ -145,8 +145,8 @@ class KVCache:

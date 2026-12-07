@@ -1,13 +1,13 @@
 diff --git a/src/bellows/model/qwen3.py b/src/bellows/model/qwen3.py
-index 9f6a481..e0c6750 100644
+index ceaeae4..c25df69 100644
 --- a/src/bellows/model/qwen3.py
 +++ b/src/bellows/model/qwen3.py
-@@ -330,7 +330,7 @@ class Qwen3(torch.nn.Module):
-             if cache is not None:
-                 cache.reserve(ids.numel())
- 
--        positions = torch.cat([torch.arange(s, s + ids.numel(), device=self.device,
-+        positions = torch.cat([torch.arange(s + (s > 0), s + (s > 0) + ids.numel(), device=self.device,
-                                             dtype=torch.float)
-                                for s, (ids, _) in zip(starts, batch)])
+@@ -338,7 +338,7 @@ class Qwen3(torch.nn.Module):
+         aranges = []
+         for s, (ids, _) in zip(starts, batch):
+             with _role_range(ids.numel(), s > 0):
+-                aranges.append(torch.arange(s, s + ids.numel(), device=self.device,
++                aranges.append(torch.arange(s + (s > 0), s + (s > 0) + ids.numel(), device=self.device,
+                                             dtype=torch.float))
+         positions = torch.cat(aranges)
          angles = positions[:, None] * self.inv_freq[None, :]
