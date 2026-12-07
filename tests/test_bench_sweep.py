@@ -156,6 +156,39 @@ def test_run_arm_keeps_completed_cohorts_when_a_later_one_fails(tiny_checkpoint,
     assert all(r["outcome"] == "length" for r in results[1]["records"])
 
 
+def test_an_arms_pool_is_freed_once_collected(tiny_checkpoint, monkeypatch):
+    """b2-20261207-b3b6d09 ran out of GPU memory: each arm's pool lived on in reference cycles.
+    After run_arm and release() nothing may hold the pool."""
+    import weakref
+
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("uvicorn")
+    pytest.importorskip("httpx")
+    qwen3 = require_module("bellows.model.qwen3")
+    from bellows.kv.allocator import KVPool
+    from fakes import IdCodec
+
+    codec = IdCodec()
+    monkeypatch.setattr(sweep, "PROMPT", codec.decode([5] * 8))
+    monkeypatch.setattr(sweep, "PROMPT_IDS", (5,) * 8)
+    monkeypatch.setattr(sweep, "OUTPUT_TOKENS", 3)
+    monkeypatch.setattr(sweep, "REQUESTS", 4)
+    monkeypatch.setattr(sweep, "MAX_CONTEXT", 32)
+    monkeypatch.setattr(sweep, "MAX_BATCH", 4)
+    model = qwen3.load(tiny_checkpoint, dtype=torch.float32)
+    refs = []
+
+    def make_pool():
+        pool = KVPool(model.config, 32, block_size=4, dtype=model.dtype, device="cpu")
+        refs.append(weakref.ref(pool.k))
+        return pool
+
+    for arm in ("continuous", "sequential"):
+        sweep.run_arm(arm, model, codec, set(), (2,), make_pool)
+        assert sweep.release() == 0              # CPU: nothing on a GPU
+        assert refs[-1]() is None, f"{arm} pool still referenced"
+
+
 def test_build_engine_passes_the_token_budget(tiny_checkpoint):
     torch = pytest.importorskip("torch")
     qwen3 = require_module("bellows.model.qwen3")

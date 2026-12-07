@@ -16,6 +16,7 @@ B1 at batch > 1 has passed (Phase 3).
 
 import argparse
 import asyncio
+import gc
 import json
 import math
 import os
@@ -150,6 +151,30 @@ def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, refe
         engine.stop()
 
 
+def release():
+    """Free the last arm's pool before the next one is allocated; returns CUDA bytes still
+    allocated (0 off CUDA). b2-20261207-b3b6d09 ran out of the laptop's 6 GB at the 8th pool
+    (trial 3) and was invalid: FastAPI 0.165 keeps an lru_cache in fastapi.dependencies.models
+    keyed by each endpoint function, whose closure holds the engine and so its 587 MB pool.
+    Found with gc.get_referrers on 2026-12-08. One app per process (bellows.server) never sees
+    this; a benchmark that builds one app per arm does. Those caches only classify callables,
+    so clearing them changes nothing but memory."""
+    from fastapi.dependencies import models as fastapi_models
+
+    for value in vars(fastapi_models).values():
+        if callable(getattr(value, "cache_clear", None)):
+            value.cache_clear()
+    gc.collect()
+    try:
+        import torch
+    except ImportError:
+        return 0
+    if not torch.cuda.is_available():
+        return 0
+    torch.cuda.empty_cache()
+    return torch.cuda.memory_allocated()
+
+
 def sample_row(trial, warmup, results):
     """measurement.py row: scalar per-cohort metrics named by arm and concurrency."""
     metrics = {}
@@ -194,19 +219,25 @@ def party_entry(arguments):
                "bytes": probe.k.numel() * probe.k.element_size() * 2,
                "k_shape": list(probe.k.shape)}
     del probe
+    baseline = release()      # the model alone: every arm must give its memory back to this
 
     levels = tuple(config["levels"])
     details = Path(config["details"])
     trials = []
     for trial in range(config["warmup"] + config["n"]):
         t0 = time.perf_counter_ns()
-        warmups, results = {}, {}
+        warmups, results, after = {}, {}, {}
         try:
             for arm in arm_order(trial, config["arms"]):
                 results[arm] = {}
                 run_arm(arm, model, codec, set(EOS_IDS), levels, make_pool, warmups=warmups,
                         reference=config.get("reference", False),
                         token_budget=config.get("token_budget"), results=results[arm])
+                after[arm] = release()
+                # Workspaces (cuBLAS, attention) stay after the first forward; a pool would not fit
+                # under half its own size.
+                if after[arm] - baseline >= kv_pool["bytes"] // 2:
+                    raise RuntimeError(f"{arm} arm left {after[arm] - baseline} bytes allocated")
         except BaseException as e:
             # Keep what finished: every earlier trial, and this trial's completed cohorts.
             trials.append({"trial": trial, "error": repr(e), "warmup_cohorts": warmups,
@@ -216,7 +247,7 @@ def party_entry(arguments):
             raise
         trials.append({"trial": trial, "warmup": trial < config["warmup"],
                        "wall_s": (time.perf_counter_ns() - t0) / 1e9,
-                       "warmup_cohorts": warmups,
+                       "warmup_cohorts": warmups, "cuda_allocated_after_arm": after,
                        "results": {a: {str(c): r for c, r in v.items()}
                                    for a, v in results.items()}})
         with open(config["samples"], "a", encoding="utf-8") as out:
