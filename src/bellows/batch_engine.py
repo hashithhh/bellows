@@ -1,6 +1,9 @@
 # Phase 4 (4.2, 2026-12-07): `static` passes through to the scheduler.
 # Phase 4 (4.8, 2026-12-07): `metrics` gauges and histograms for GET /metrics.
 # Phase 4 (4.5, 2026-12-07): profiler ranges around schedule, forward and sampling.
+# Phase 4 (review of PR 3, 2026-12-07): engine-owned submit time for the TTFT
+# histogram, run_on_engine_thread raises when its call never ran, gauges after a failed step,
+# queue depth counts requests only, and the `on_step` hook that bounds B6's profiler window.
 """The continuous-batching engine thread (3.1–3.3): many requests share each forward.
 
 Spec: docs/specs/scheduler.md. Same caller-side contract as `bellows.engine.Engine` (submit,
@@ -65,6 +68,12 @@ class BatchEngine:
         # inbox and scheduler): a crashed worker answers each of them (guarded by _lock).
         # Keyed by object identity, which the caller cannot change (request.id it can).
         self._unanswered: dict[int, BatchRequest] = {}
+        self._queued = 0                     # requests in the inbox, not controls (guarded by _lock)
+        # Called on this thread at each step boundary, before schedule(), with the engine; B6 starts
+        # and stops its profiler here so the window is exact steps. None in normal serving. If it
+        # raises, it is removed and the error kept in on_step_error; serving carries on.
+        self.on_step = None
+        self.on_step_error: BaseException | None = None
 
     def start(self) -> None:
         with self._lock:
@@ -93,13 +102,19 @@ class BatchEngine:
         started on (checked 2026-12-07 on torch 2.15: a profiler entered on another thread saw
         none of this thread's ranges), so B6 starts and stops its profiler through this.
         """
-        box = {}
+        box = {"state": "queued"}
+        guard = threading.Lock()
 
         def call():
+            with guard:
+                if box["state"] == "abandoned":   # the caller timed out: never run it late
+                    return
+                box["state"] = "running"
             try:
                 box["value"] = fn()
             except BaseException as e:  # noqa: BLE001 - re-raised in the caller, not the engine
                 box["error"] = e
+            box["state"] = "ran"
 
         control = _Control(call)
         with self._lock:
@@ -107,10 +122,18 @@ class BatchEngine:
                 raise RuntimeError("engine is not running")
             self._inbox.put(control)
         if not control.done.wait(timeout):
-            raise TimeoutError("engine thread did not run the call in time")
+            with guard:
+                if box["state"] == "queued":
+                    box["state"] = "abandoned"
+                    raise TimeoutError("engine thread did not start the call in time; it will "
+                                       "not run")
+            raise TimeoutError("the call started on the engine thread but did not finish in time")
+        if box["state"] != "ran":
+            # Set without running: the engine stopped first (_cancel_all).
+            raise RuntimeError("engine stopped before running the call")
         if "error" in box:
             raise box["error"]
-        return box.get("value")
+        return box["value"]
 
     def submit(self, prompt_ids: Seq[int], max_new_tokens: int, *,
                ignore_eos: bool = False) -> BatchRequest:
@@ -138,7 +161,10 @@ class BatchEngine:
             # The worker gets its own copy of everything validated above: the caller may change
             # the returned request without bypassing the checks.
             self._unanswered[id(request)] = request
-            self._inbox.put((request, tuple(prompt), int(max_new_tokens), bool(ignore_eos)))
+            self._queued += 1
+            # t_ns travels with the copy: the metrics read the engine's submit time, never the
+            # caller's mutable request.
+            self._inbox.put((request, tuple(prompt), int(max_new_tokens), bool(ignore_eos), t_ns))
         return request
 
     # Everything below runs on the engine thread only.
@@ -160,10 +186,13 @@ class BatchEngine:
         if isinstance(item, _Control):
             item.run()
             return True
-        request, prompt, max_new_tokens, ignore_eos = item
+        request, prompt, max_new_tokens, ignore_eos, t_submit_ns = item
+        with self._lock:
+            self._queued -= 1
         seq = Sequence(arrival=next(self._arrivals), prompt_ids=list(prompt),
                        max_new_tokens=max_new_tokens, ignore_eos=ignore_eos,
-                       payload={"request": request, "t_first": None, "t_last": None})
+                       payload={"request": request, "t_first": None, "t_last": None,
+                                "t_submit": t_submit_ns / 1e9})
         self.scheduler.add(seq)
         self._record("arrive", req=request.id, arrival=seq.arrival,
                      t_submit_ns=request.t_submit_ns, t_submit=request.t_submit,
@@ -203,6 +232,11 @@ class BatchEngine:
             self._step()
 
     def _step(self) -> None:
+        if self.on_step is not None:
+            try:
+                self.on_step(self)
+            except Exception as e:  # noqa: BLE001 - a measurement hook must not stop serving
+                self.on_step_error, self.on_step = e, None
         # Named host ranges for B6 (4.5): a profiler attributes each GPU kernel to the range its
         # launch happened in. Without an active profiler a range costs a few microseconds.
         with record_function("bellows.schedule"):
@@ -257,6 +291,7 @@ class BatchEngine:
             # step, not per request); the engine keeps serving the rest.
             for s in batch:
                 self._finish(s, "error", f"{type(e).__name__}: {e}")
+            self._gauges(len(self.scheduler.running))
             return
         now = time.perf_counter()
         self._record("tokens", step=step_no,
@@ -267,7 +302,7 @@ class BatchEngine:
         for s in batch:
             if s.payload["t_first"] is None:
                 s.payload["t_first"] = now
-                ttfts.append(now - s.payload["request"].t_submit)
+                ttfts.append(now - s.payload["t_submit"])
             else:
                 gaps.append(now - s.payload["t_last"])  # a preemption in between counts too
             s.payload["t_last"] = now
@@ -283,7 +318,9 @@ class BatchEngine:
 
     def _gauges(self, batch_size: int) -> None:
         alloc = self.pool.allocator
-        self.metrics.set_gauges(queue_depth=len(self.scheduler.waiting) + self._inbox.qsize(),
+        with self._lock:
+            queued = self._queued
+        self.metrics.set_gauges(queue_depth=len(self.scheduler.waiting) + queued,
                                 batch_size=batch_size,
                                 used_blocks=alloc.num_blocks - alloc.num_free,
                                 total_blocks=alloc.num_blocks)

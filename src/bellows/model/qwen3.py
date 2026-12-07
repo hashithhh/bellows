@@ -1,5 +1,7 @@
 # 2026-12-06 (Phase 3, step 3.1): packed multi-sequence
 # forward (`forward_batch`, attention split per sequence).
+# 2026-12-07 (Phase 4, B6): `_role_range` names each
+# sequence's own work (KV gather, attention, KV write) by role while a profiler records.
 """Qwen3 forward pass on HF safetensors weights, with a contiguous KV cache for one sequence.
 
 Spec: docs/specs/model-qwen3.md. transformers is the test oracle only (ADR-007). The arithmetic
@@ -10,6 +12,7 @@ Attention goes through `F.scaled_dot_product_attention`, so the D7 backend switc
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
@@ -175,7 +178,8 @@ class Attention(torch.nn.Module):
         for t, past_k, past_v in segments:
             sl = slice(start, start + t)
             start += t
-            outs.append(self._attend(q[:, sl], k[:, sl], v[:, sl], past_k, past_v))
+            with _role_range(t, past_k is not None):
+                outs.append(self._attend(q[:, sl], k[:, sl], v[:, sl], past_k, past_v))
             new_kv.append((k[:, sl], v[:, sl]))
         out = outs[0] if len(outs) == 1 else torch.cat(outs, dim=1)
         out = out.transpose(0, 1).reshape(t_all, self.heads * self.head_dim)
@@ -202,6 +206,17 @@ class Attention(torch.nn.Module):
             mask, causal = seen[None, :] <= past + torch.arange(t, device=q.device)[:, None], False
         return F.scaled_dot_product_attention(
             q[None], keys[None], values[None], attn_mask=mask, is_causal=causal)[0]
+
+
+def _role_range(t: int, has_past: bool):
+    """B6 (bench/prereg/B6.md): a mixed step must keep its requests' roles. While a profiler records,
+    each sequence's own work runs in `bellows.seq.decode` (one new token after cached ones) or
+    `bellows.seq.prefill`; ops shared by the packed batch stay outside both. With no profiler
+    this is a no-op, so serving and every B1 run do exactly what they did before."""
+    if not torch.autograd._profiler_enabled():
+        return contextlib.nullcontext()
+    return torch.profiler.record_function(
+        "bellows.seq.decode" if t == 1 and has_past else "bellows.seq.prefill")
 
 
 def rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -326,7 +341,8 @@ class Qwen3(torch.nn.Module):
         for i, layer in enumerate(self.layers):
             segments = []
             for s, (ids, cache) in zip(starts, batch):
-                past = cache.past(i) if cache is not None and s > 0 else (None, None)
+                with _role_range(ids.numel(), s > 0):
+                    past = cache.past(i) if cache is not None and s > 0 else (None, None)
                 segments.append((ids.numel(), *past))
             x, kv = layer(x, cos, sin, segments)
             new_kv.append(kv)
@@ -334,8 +350,9 @@ class Qwen3(torch.nn.Module):
         for j, (ids, cache) in enumerate(batch):
             if cache is None:
                 continue
-            for i, kv in enumerate(new_kv):
-                cache.write(i, *kv[j])
+            with _role_range(ids.numel(), starts[j] > 0):
+                for i, kv in enumerate(new_kv):
+                    cache.write(i, *kv[j])
             cache.advance(ids.numel())
         return self.norm(x)
 
