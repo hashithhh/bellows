@@ -108,7 +108,7 @@ def arm_order(trial, arms):
 
 def run_arm(arm, model, codec, eos_ids, levels, make_pool):
     """Fresh pool, engine and server; one unrecorded warm-up cohort; then one cohort per level."""
-    from bench.b9 import serve
+    from bench.b9 import serve, stream
 
     engine = build_engine(arm, model, make_pool(), eos_ids)
     engine.start()
@@ -120,6 +120,10 @@ def run_arm(arm, model, codec, eos_ids, levels, make_pool):
             results[c] = cohort(url, c)
             if hasattr(engine, "stats"):
                 results[c]["engine_stats"] = dict(engine.stats)
+        # One stream's token ids, after the timed cohorts: B8 compares vLLM's streams to it.
+        _, tokens, _ = asyncio.run(stream(url, PROMPT, OUTPUT_TOKENS))
+        for r in results.values():
+            r["reference_ids"] = [t for t, _ in tokens]
         return results
     finally:
         server.should_exit = True

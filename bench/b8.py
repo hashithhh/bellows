@@ -160,22 +160,94 @@ def ratios(bellows, vllm):
     return out
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-dir", type=Path, required=True)
-    parser.add_argument("--vllm-python", type=Path, default=VLLM_PYTHON)
-    parser.add_argument("--out", type=Path, required=True, help="new directory for this attempt")
-    parser.add_argument("--requests", type=int, default=sweep.REQUESTS)
-    args = parser.parse_args(argv)
-    args.out.mkdir(parents=True)
+def agreement(streams, reference):
+    """Fraction of vLLM streams identical to Bellows' reference stream (reported, not gated:
+    vLLM's own bf16 streams differ between batch compositions)."""
+    return sum(1 for ids in streams if ids == reference) / len(streams)
+
+
+def row(bellows, vllm):
+    m = {}
+    for name, r in (("bellows", bellows), ("vllm", vllm)):
+        m[f"{name}_throughput_tok_s"] = r["throughput_tok_s"]
+        for k in ("ttft_p50_ms", "ttft_p95_ms", "itl_p50_ms", "itl_p95_ms"):
+            m[f"{name}_{k}"] = r[k]
+    m.update(ratios(bellows, vllm))
+    m["vllm_coalesced_chunks"] = vllm["coalesced_chunks"]
+    m["vllm_agreement_with_bellows"] = agreement(vllm["token_ids"], bellows["reference_ids"])
+    return {"warmup": False, "metrics": m}
+
+
+def bellows_trial(root, work, model_dir, trial):
+    """One fresh Bellows party running the continuous arm at concurrency 16 (bench/sweep.py)."""
+    from scripts import b1_run_support as support
+
+    d = work / f"bellows-{trial}"
+    d.mkdir()
+    config = d / "sweep.json"
+    config.write_text(json.dumps({
+        "model_dir": str(model_dir), "samples": str(d / "samples.jsonl"),
+        "details": str(d / "details.json"), "levels": [LEVEL], "arms": ["continuous"],
+        "warmup": 0, "n": 1}))
+    evidence = d / "party"
+    process = support.launch_party(root, "bench.sweep:party_entry", [str(config)],
+                                   evidence=evidence, backend="mem_efficient", dtype="bf16",
+                                   cuda_visible_devices="0")
+    support.finish_party(process, evidence, backend="mem_efficient", dtype="bf16")
+    return json.loads((d / "details.json").read_text())["trials"][0]["results"]["continuous"][
+        str(LEVEL)]
+
+
+def vllm_trial(work, model_dir, python, trial):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    command = vllm_command(args.vllm_python, args.model_dir, port)
-    (args.out / "vllm-command.json").write_text(json.dumps(command))
-    with vllm_server(command, args.out / "vllm.log", port) as url:
-        vllm_cohort(url, count=args.requests)              # warm-up
-        measured = vllm_cohort(url, count=args.requests)
+    command = vllm_command(python, model_dir, port)
+    d = work / f"vllm-{trial}"
+    d.mkdir()
+    (d / "command.json").write_text(json.dumps(command))
+    with vllm_server(command, d / "vllm.log", port) as url:
+        vllm_cohort(url)                       # warm-up
+        return vllm_cohort(url)
+
+
+def run(args):
+    samples = Path(os.environ["BELLOWS_SAMPLES"])  # set by scripts/measurement.py
+    run_dir = samples.parent
+    work = run_dir / "work"
+    work.mkdir()
+    root = Path(__file__).resolve().parents[1]
+    trials = []
+    for trial in range(args.n):
+        order = ("bellows", "vllm") if trial % 2 == 0 else ("vllm", "bellows")
+        got = {}
+        for engine in order:
+            got[engine] = (bellows_trial(root, work, args.model_dir, trial) if engine == "bellows"
+                           else vllm_trial(work, args.model_dir, args.vllm_python, trial))
+        r = row(got["bellows"], got["vllm"])
+        trials.append({"trial": trial, "order": order, "metrics": r["metrics"]})
+        with samples.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(r) + "\n")
+    (run_dir / "details.json").write_text(json.dumps({"trials": trials}, indent=1))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    counted = sub.add_parser("run", help="the registered B8 campaign, under measurement.py")
+    counted.add_argument("--model-dir", type=Path, required=True)
+    counted.add_argument("--vllm-python", type=Path, default=VLLM_PYTHON)
+    counted.add_argument("--n", type=int, default=5)
+    dry = sub.add_parser("dry", help="one vLLM warm-up + cohort, outside measurement.py")
+    dry.add_argument("--model-dir", type=Path, required=True)
+    dry.add_argument("--vllm-python", type=Path, default=VLLM_PYTHON)
+    dry.add_argument("--out", type=Path, required=True, help="new directory for this attempt")
+    args = parser.parse_args(argv)
+    if args.command == "run":
+        run(args)
+        return 0
+    args.out.mkdir(parents=True)
+    measured = vllm_trial(args.out, args.model_dir, args.vllm_python, 0)
     (args.out / "vllm-cohort.json").write_text(json.dumps(measured))
     print(json.dumps({k: v for k, v in measured.items()
                       if k not in ("ttft_ms", "itl_ms", "token_ids")}))

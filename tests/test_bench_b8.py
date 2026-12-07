@@ -87,3 +87,15 @@ def test_command_and_ratios():
     r = b8.ratios(a, b)
     assert r["ttft_p50_ms_bellows_over_vllm"] == 2 and r["itl_p95_ms_bellows_over_vllm"] == 4
     assert r["throughput_bellows_over_vllm"] == 0.25
+
+
+def test_row_carries_both_engines_ratios_and_agreement():
+    base = {"ttft_p50_ms": 2.0, "ttft_p95_ms": 2.0, "itl_p50_ms": 2.0, "itl_p95_ms": 2.0,
+            "throughput_tok_s": 10.0}
+    bellows = {**base, "reference_ids": [1, 2]}
+    vllm = {**base, "throughput_tok_s": 40.0, "coalesced_chunks": 0,
+            "token_ids": [[1, 2], [1, 3], [1, 2], [1, 2]]}
+    m = b8.row(bellows, vllm)["metrics"]
+    assert m["throughput_bellows_over_vllm"] == 0.25
+    assert m["vllm_agreement_with_bellows"] == 0.75 and m["vllm_coalesced_chunks"] == 0
+    assert m["bellows_ttft_p50_ms"] == m["vllm_ttft_p50_ms"] == 2.0

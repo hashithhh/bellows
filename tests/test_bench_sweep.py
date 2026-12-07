@@ -82,6 +82,7 @@ def test_run_arm_serves_every_level(arm, tiny_checkpoint, monkeypatch):
     for r in results.values():
         assert r["requests"] == 8 and len(r["ttft_ms"]) == 8 and len(r["itl_ms"]) == 16
         assert r["throughput_tok_s"] > 0
+        assert len(r["reference_ids"]) == 3
     if arm != "sequential":
         assert results[4]["engine_stats"]["preemptions"] == 0
         assert 1 <= results[4]["engine_stats"]["max_batch_seen"] <= 4
