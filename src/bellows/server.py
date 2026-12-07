@@ -1,3 +1,4 @@
+# Phase 4 (4.8, 2026-12-07): GET /metrics.
 """HTTP front end: POST /generate streams token ids over SSE, GET /health (spec:
 docs/specs/server.md).
 
@@ -14,7 +15,7 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from bellows.engine import Done, Engine
@@ -73,6 +74,15 @@ def create_app(engine: Engine, tokenizer: TextCodec) -> FastAPI:
         if engine.is_alive():
             return {"status": "ok"}
         return JSONResponse({"status": "unavailable"}, status_code=503)
+
+    @app.get("/metrics")
+    def metrics():
+        # Only engines that keep metrics (the batch engine); the Phase 1 engine has none.
+        source = getattr(engine, "metrics", None)
+        if source is None:
+            raise HTTPException(404, "this engine exposes no metrics")
+        from bellows.metrics import CONTENT_TYPE
+        return Response(source.render(), media_type=CONTENT_TYPE)
 
     @app.post("/generate")
     async def generate(body: GenerateBody):

@@ -1,4 +1,5 @@
 # Phase 4 (4.2, 2026-12-07): `static` passes through to the scheduler.
+# Phase 4 (4.8, 2026-12-07): `metrics` gauges and histograms for GET /metrics.
 """The continuous-batching engine thread (3.1–3.3): many requests share each forward.
 
 Spec: docs/specs/scheduler.md. Same caller-side contract as `bellows.engine.Engine` (submit,
@@ -22,6 +23,7 @@ from dataclasses import dataclass
 import torch
 
 from bellows.engine import Done, Request, Token
+from bellows.metrics import EngineMetrics
 from bellows.scheduler import Scheduler, Sequence
 
 _STOP = object()
@@ -47,6 +49,7 @@ class BatchEngine:
                                    token_budget=max_len if token_budget is None else token_budget,
                                    static=static)
         self.stats = {"steps": 0, "preemptions": 0, "max_batch_seen": 0}
+        self.metrics = EngineMetrics()      # read by the server's GET /metrics (4.8)
         # B1-batch §4 and B5 §4 read this; recording costs a dict per step, so it is opt-in.
         self.trace: list[dict] | None = [] if trace else None
         self._inbox: queue.Queue = queue.Queue()
@@ -129,7 +132,7 @@ class BatchEngine:
         request, prompt, max_new_tokens, ignore_eos = item
         seq = Sequence(arrival=next(self._arrivals), prompt_ids=list(prompt),
                        max_new_tokens=max_new_tokens, ignore_eos=ignore_eos,
-                       payload={"request": request, "t_first": None})
+                       payload={"request": request, "t_first": None, "t_last": None})
         self.scheduler.add(seq)
         self._record("arrive", req=request.id, arrival=seq.arrival,
                      t_submit_ns=request.t_submit_ns, t_submit=request.t_submit,
@@ -192,6 +195,7 @@ class BatchEngine:
                  + ["resume" if s.generated else "prefill" for s in step.prefill])
         self.stats["steps"] += 1
         self.stats["max_batch_seen"] = max(self.stats["max_batch_seen"], len(batch))
+        self._gauges(len(batch))
         try:
             inputs = [(torch.tensor(f, dtype=torch.long, device=self.device), s.cache)
                       for s, f in zip(batch, feeds)]
@@ -218,15 +222,32 @@ class BatchEngine:
         now = time.perf_counter()
         self._record("tokens", step=step_no,
                      out=[[s.arrival, t] for s, t in zip(batch, tokens)])
-        for s, token in zip(batch, tokens):
-            s.generated.append(token)
+        # Histograms first, before any event leaves: a client that has its token (or Done) and
+        # then scrapes /metrics finds that token counted.
+        ttfts, gaps = [], []
+        for s in batch:
             if s.payload["t_first"] is None:
                 s.payload["t_first"] = now
+                ttfts.append(now - s.payload["request"].t_submit)
+            else:
+                gaps.append(now - s.payload["t_last"])  # a preemption in between counts too
+            s.payload["t_last"] = now
+        self.metrics.observe_tokens(ttfts, gaps)
+        for s, token in zip(batch, tokens):
+            s.generated.append(token)
             s.payload["request"].events.put(Token(token))
             if token in self.eos_ids and not s.ignore_eos:
                 self._finish(s, "eos", None)
             elif len(s.generated) == s.max_new_tokens:
                 self._finish(s, "length", None)
+        self._gauges(0 if not self.scheduler.has_work() else len(batch))
+
+    def _gauges(self, batch_size: int) -> None:
+        alloc = self.pool.allocator
+        self.metrics.set_gauges(queue_depth=len(self.scheduler.waiting) + self._inbox.qsize(),
+                                batch_size=batch_size,
+                                used_blocks=alloc.num_blocks - alloc.num_free,
+                                total_blocks=alloc.num_blocks)
 
     def _finish(self, seq: Sequence, reason: str, error: str | None) -> None:
         # Blocks go back before Done, so a client that sees Done sees a pool without them.
