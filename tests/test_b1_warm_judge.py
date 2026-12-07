@@ -64,5 +64,6 @@ def test_stops_at_its_own_first_eos():
 
 def test_malformed_stream_fails():
     out = wj.judge([case(None, None)], judge_with({}), judge_with({}), 1.9, EOS)
-    assert out["summary"] == {"verdict": "fail", "failing": ["p"], "allowed_near_ties": 0,
+    assert out["summary"] == {"verdict": "fail", "failing": ["p"], "o_nonfinite": [],
+                              "allowed_near_ties": 0,
                               "largest_allowed_margin": None, "epsilon": 1.9}

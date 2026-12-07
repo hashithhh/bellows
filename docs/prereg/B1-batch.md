@@ -143,3 +143,32 @@ Sampling; prefix caching with batching; max batch above 16; contexts above 302 +
 timing (B2, B4, B5 own that). The ε calibration covered batches of 1, 4 and 16 left-padded in
 transformers, not Bellows' packed batches; ε stays the registered number (B1.md §6), and a bf16
 failure at a margin near ε is reported with its margin, not reinterpreted.
+
+## Amendment 2026-12-07 — ADR-018: bf16 `ignore_eos=false` streams at batch > 1
+
+**Accepted by Hashith 2026-12-07 (18:17 IST).** In force from the commit that adds this dated heading (`scripts/b1_batch_verdict.py` `adr018_in_force`); every attempt whose recorded rules commit lacks it stays scored under §6 as written. Evidence it rests on: uncounted bf16 dry runs
+at main `a7b7b81` (2026-12-07) failed only §8's identity clause (G1 7 prompts, G2 14), and the
+cache-off judge (`scripts/b1_warm_judge.py`) passed every `ignore_eos=false` stream against R and
+O (G1 104 allowed near-ties, largest 0.150; G2 94, largest 0.913; ε = 1.9; 0 failing).
+
+Applies only to the **bf16 tier** of the G1 and G2 runs (§3). Nothing above is edited.
+
+1. Every check of B1.md §3–§8 and of this file applies unchanged to the `ignore_eos=true`
+   stream, R-by-O as before, and the coverage of §4.
+2. B1.md §8's identity clause (the `ignore_eos=false` stream equals the `ignore_eos=true` stream
+   up to its first EOS) is replaced, for the `ignore_eos=false` stream only, by: it is judged by R
+   and by O like any stream (same ε, no divergence at or above ε, none incomplete or non-finite),
+   and it stops at its own first EOS id with reason `eos`, or streams all 128 tokens with reason
+   `length` if it has none. Tool, on the attempt's `captures.json`, from a clean checkout of the
+   measured commit: `scripts/with_gpu_lock.sh PYTHON -m scripts.b1_warm_judge RUN_DIR OUT_DIR
+   --model-dir MODEL_DIR --epsilon 1.9`.
+3. The judge of clause 2 is required for every bf16 attempt. It must have scored that attempt's
+   `captures.json` (by hash) with the attempt's ε, from a clean checkout of the measured commit,
+   with the pinned model and gate inputs. §5's order then reads: INVALID (the measurement or the
+   attempt; then the judge: wrong captures, ε, code or inputs, a non-finite O logit); FAIL (any
+   failure other than §8's identity clause, or the judge fails a stream); INVALID (a coverage
+   miss); else PASS. If the attempt's recorded rules commit cannot be read, the verdict is
+   INVALID (finalize in a full clone). B5.md §1 accepts such a PASS: its precondition reads the
+   final `verdict.json`. `python -m scripts.b1_batch_verdict RUN_DIR --mutants-log LOG --eos-judge
+   OUT_DIR/warm.json` applies this.
+4. The **strict (fp32)** tier keeps §8 unchanged.

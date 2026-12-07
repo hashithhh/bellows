@@ -1,0 +1,19 @@
+{
+ "verdict": "BOUNDED ON THIS WORKLOAD",
+ "problems": [],
+ "cohort_max_wait_ms": [
+  10358.895666,
+  10469.084446,
+  10348.071499,
+  10472.216977,
+  10383.921121
+ ],
+ "preemptions": [
+  7,
+  7,
+  7,
+  7,
+  7,
+  7
+ ]
+}

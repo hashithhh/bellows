@@ -132,6 +132,109 @@ def gpu_problems(summary):
         f"measurement GPU is {names!r}, registered {GPU_NAME!r}"]
 
 
+# B1-batch amendment for ADR-018: present in the rules an attempt recorded at its start.
+# A draft carries "(DRAFT" in its heading instead of a date, so it never matches.
+ADR018_HEADING = re.compile(r"^## Amendment \d{4}-\d{2}-\d{2} — ADR-018\b", re.M)
+EOS_ONLY = re.compile(r"^fail: gate-\d+: EOS check failed\b")
+
+
+def adr018_in_force(rules_sha, root=ROOT):
+    """Whether docs/prereg/B1-batch.md at the attempt's recorded rules commit carries the ADR-018
+    amendment. A later amendment never re-scores an earlier attempt (B1-batch §6).
+    Returns None when the recorded commit cannot be read (a shallow clone, say): the rules in
+    force are then unknown, and the caller must not fall back to either set."""
+    if not rules_sha:
+        return False
+    try:
+        text = subprocess.run(["git", "-C", str(root), "show",
+                               f"{rules_sha}:docs/prereg/B1-batch.md"],
+                              check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError:
+        return None
+    return bool(ADR018_HEADING.search(text))
+
+
+# B1.md §2: the software pinned at registration (uv.lock, cu132 extra for the GPU).
+PINNED_PACKAGES = {"torch": "2.15.0+cu132", "transformers": "5.26.0", "tokenizers": "0.23.3"}
+
+
+def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, torch=None):
+    """Why a scripts/b1_warm_judge.py result cannot stand as this attempt's judgment of its
+    ignore_eos=false streams (ADR-018 clause 2). Returns (invalid, failing)."""
+    if judge is None:
+        return ["no judge of the ignore_eos=false streams (scripts/b1_warm_judge.py)"], []
+    summary = judge.get("summary") or {}
+    invalid = []
+    if not captures_sha256 or judge.get("captures_sha256") != captures_sha256:
+        invalid.append("the stream judge did not score this attempt's captures.json")
+    if epsilon is None or summary.get("epsilon") != epsilon:
+        invalid.append(f"the stream judge used ε {summary.get('epsilon')!r}, the attempt "
+                       f"{epsilon!r}")
+    # R and the gate prompts come from the judge's checkout: it must be the measured code.
+    if not measured_commit or judge.get("git_sha") != measured_commit \
+            or judge.get("git_dirty") is not False:
+        invalid.append(f"the stream judge ran on {judge.get('git_sha')!r} (dirty "
+                       f"{judge.get('git_dirty')!r}), not the measured commit {measured_commit!r}")
+    if judge.get("packages") != PINNED_PACKAGES or torch != PINNED_PACKAGES["torch"]:
+        invalid.append(f"the stream judge ran on {judge.get('packages')!r} and the attempt on "
+                       f"torch {torch!r}; registered {PINNED_PACKAGES!r}")
+    if judge.get("code_changed"):
+        invalid.append("the judge's checkout changed while it ran")
+    if judge.get("input_problems") != []:
+        invalid.append(f"the stream judge's model or gate inputs: {judge.get('input_problems')!r}")
+    if "o_nonfinite" not in summary or summary["o_nonfinite"]:
+        invalid.append(f"oracle O gave non-finite logits: {summary.get('o_nonfinite')!r}")
+    failing = []
+    if summary.get("verdict") != "pass" or summary.get("failing"):
+        rows = {r.get("prompt"): r for r in judge.get("prompts") or []}
+        for name in summary.get("failing") or ["(unnamed)"]:
+            row = rows.get(name, {})
+            why = ([row["problem"]] if row.get("problem") else []) \
+                + (["did not stop at its own first EOS (or run to length)"]
+                   if row.get("eos_ok") is False else []) \
+                + [f"fails {c}" for c in row.get("failing") or []]
+            failing.append(f"ignore_eos=false stream {name}: {'; '.join(why) or 'fails'}")
+    return invalid, failing
+
+
+def party_package_problems(run_dir, parties=("E", "R", "O")):
+    """The parties (E, R and O of the attempt; R and O of the judge) ran on B1.md §2's pinned
+    software: each party records what its own interpreter imported."""
+    problems = []
+    for party in parties:
+        got = read_or_empty(Path(run_dir) / "parties" / party / "packages.json")
+        if got != PINNED_PACKAGES:
+            problems.append(f"party {party} ran on {got or None!r}, registered {PINNED_PACKAGES!r}")
+    return problems
+
+
+def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch=None,
+                 parties=()):
+    """ADR-018 (bf16, batch > 1), applied over §5: B1.md §8's identity clause gives way to the
+    judge of every ignore_eos=false stream by R and O. Order: INVALID (the measurement or the
+    attempt, then the judge itself); FAIL (any other failure, or the judge fails a stream);
+    INVALID (a coverage miss); else PASS."""
+    if b1.get("tier") != "bf16":
+        return result
+    reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
+    invalid, failing = eos_judge_problems(judge, captures_sha256,
+                                          (b1.get("summary") or {}).get("epsilon"),
+                                          measured_commit, torch)
+    invalid = list(parties) + invalid
+    other = [r for r in reasons if r.startswith("fail: ") and not EOS_ONLY.match(r)]
+    missed = [r for r in reasons if r.startswith("coverage missed")]
+    replaced = [r for r in reasons if EOS_ONLY.match(r)]
+    result["reasons"] = ([r for r in result["reasons"] if r not in replaced]
+                         + [f"ADR-018: {r}" for r in invalid + failing])
+    if result.get("invalid") or any(r.startswith("invalid: ") for r in reasons):
+        return result  # an invalid measurement or attempt stays INVALID, with every reason
+    result["verdict"] = ("INVALID" if invalid else "FAIL" if other or failing
+                         else "INVALID" if missed else "PASS")
+    result["adr018"] = {"identity_failures_replaced": len(replaced),
+                        "judge": (judge or {}).get("summary")}
+    return result
+
+
 def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
     """§5's table over the whole record. `mutants`: mutant_problems() of the log. Returns
     {"verdict", "reasons", ...}."""
@@ -150,6 +253,7 @@ def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
         reasons.append(f"mutants survived: {score[0]}/{score[1]} killed")
     verdict = "INVALID" if invalid else provisional.get("verdict", "INVALID")
     return {"verdict": verdict, "reasons": reasons, "provisional": provisional.get("verdict"),
+            "invalid": invalid,
             "coverage_run": (b1.get("coverage") or {}).get("run"),
             "rules_sha": batch.get("rules_sha"), "git_sha": summary.get("git_sha"),
             "git_dirty": summary.get("git_dirty"),
@@ -174,6 +278,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--mutants-log", type=Path, required=True)
+    parser.add_argument("--eos-judge", type=Path,
+                        help="bf16 under ADR-018: warm.json from scripts/b1_warm_judge.py on this "
+                             "run directory")
     args = parser.parse_args(argv)
     # The wrapper's record first: when a start check fails the workload never runs, so b1.json
     # may be absent, and the attempt still gets its INVALID verdict with the recorded reasons.
@@ -194,6 +301,20 @@ def main(argv=None):
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
+    in_force = adr018_in_force((b1.get("batch") or {}).get("rules_sha"))
+    if in_force is None:
+        result["verdict"] = "INVALID"
+        result["reasons"].append("the attempt's recorded B1 rules commit cannot be read here, so "
+                                 "the rules in force are unknown (finalize in a full clone)")
+    elif in_force:
+        judge = (read_or_empty(args.eos_judge) or None) if args.eos_judge else None
+        captures = args.run_dir / "captures.json"
+        result = apply_adr018(result, b1, judge,
+                              file_sha256(captures) if captures.exists() else None,
+                              summary.get("git_sha"), summary.get("pytorch"),
+                              party_package_problems(args.run_dir)
+                              + ([f"judge {p}" for p in party_package_problems(
+                                  args.eos_judge.parent, ("R", "O"))] if args.eos_judge else []))
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0

@@ -1,0 +1,3719 @@
+{
+  "captures_sha256": "ce17dbc2e33098cc69db269f78b92ad0f4794e0cf98c15b856b5ec37d008cf5a",
+  "code_changed": false,
+  "git_dirty": false,
+  "git_sha": "c984f0fd4b09c7b1f315607e7fd058aef4cd545c",
+  "input_problems": [],
+  "packages": {
+    "tokenizers": "0.23.3",
+    "torch": "2.15.0+cu132",
+    "transformers": "5.26.0"
+  },
+  "prompts": [
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 24,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                15344,
+                16.641292572021484
+              ],
+              [
+                9625,
+                16.61705780029297
+              ],
+              [
+                279,
+                16.42409896850586
+              ],
+              [
+                9856,
+                15.975991249084473
+              ],
+              [
+                17689,
+                15.830591201782227
+              ]
+            ],
+            "judge_top1": 15344,
+            "margin": 0.024234771728515625,
+            "step": 5,
+            "token": 9625
+          },
+          {
+            "judge_top": [
+              [
+                8585,
+                14.956393241882324
+              ],
+              [
+                5429,
+                14.943061828613281
+              ],
+              [
+                7513,
+                14.428726196289062
+              ],
+              [
+                3639,
+                14.223958015441895
+              ],
+              [
+                3146,
+                13.89494514465332
+              ]
+            ],
+            "judge_top1": 8585,
+            "margin": 0.013331413269042969,
+            "step": 12,
+            "token": 5429
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 24,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                15344,
+                16.641292572021484
+              ],
+              [
+                9625,
+                16.617055892944336
+              ],
+              [
+                279,
+                16.424100875854492
+              ],
+              [
+                9856,
+                15.975991249084473
+              ],
+              [
+                17689,
+                15.830595016479492
+              ]
+            ],
+            "judge_top1": 15344,
+            "margin": 0.024236679077148438,
+            "step": 5,
+            "token": 9625
+          },
+          {
+            "judge_top": [
+              [
+                8585,
+                14.956408500671387
+              ],
+              [
+                5429,
+                14.943068504333496
+              ],
+              [
+                7513,
+                14.428742408752441
+              ],
+              [
+                3639,
+                14.223954200744629
+              ],
+              [
+                3146,
+                13.894935607910156
+              ]
+            ],
+            "judge_top1": 8585,
+            "margin": 0.013339996337890625,
+            "step": 12,
+            "token": 5429
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-00"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 0,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 0,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-01"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 25,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 25,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-02"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 38,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 38,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-03"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 24,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 24,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-04"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 52,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 52,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-05"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 71,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                4396,
+                18.00527572631836
+              ],
+              [
+                1196,
+                17.870101928710938
+              ],
+              [
+                4226,
+                17.294740676879883
+              ],
+              [
+                8585,
+                17.153791427612305
+              ],
+              [
+                14468,
+                16.227767944335938
+              ]
+            ],
+            "judge_top1": 4396,
+            "margin": 0.13517379760742188,
+            "step": 8,
+            "token": 1196
+          },
+          {
+            "judge_top": [
+              [
+                279,
+                21.84689712524414
+              ],
+              [
+                264,
+                21.826019287109375
+              ],
+              [
+                330,
+                20.23981475830078
+              ],
+              [
+                419,
+                18.22002410888672
+              ],
+              [
+                458,
+                18.076738357543945
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.020877838134765625,
+            "step": 13,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                323,
+                20.509645462036133
+              ],
+              [
+                576,
+                20.475399017333984
+              ],
+              [
+                892,
+                19.859222412109375
+              ],
+              [
+                4710,
+                19.444175720214844
+              ],
+              [
+                382,
+                18.491548538208008
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.03424644470214844,
+            "step": 32,
+            "token": 576
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 71,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                4396,
+                18.005279541015625
+              ],
+              [
+                1196,
+                17.870105743408203
+              ],
+              [
+                4226,
+                17.294740676879883
+              ],
+              [
+                8585,
+                17.153783798217773
+              ],
+              [
+                14468,
+                16.22776222229004
+              ]
+            ],
+            "judge_top1": 4396,
+            "margin": 0.13517379760742188,
+            "step": 8,
+            "token": 1196
+          },
+          {
+            "judge_top": [
+              [
+                279,
+                21.846893310546875
+              ],
+              [
+                264,
+                21.826017379760742
+              ],
+              [
+                330,
+                20.23981475830078
+              ],
+              [
+                419,
+                18.22003173828125
+              ],
+              [
+                458,
+                18.076745986938477
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.020875930786132812,
+            "step": 13,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                323,
+                20.509645462036133
+              ],
+              [
+                576,
+                20.475406646728516
+              ],
+              [
+                892,
+                19.85921287536621
+              ],
+              [
+                4710,
+                19.444196701049805
+              ],
+              [
+                382,
+                18.49154281616211
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.03423881530761719,
+            "step": 32,
+            "token": 576
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-06"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 18,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 18,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-07"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 59,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                2661,
+                19.586753845214844
+              ],
+              [
+                311,
+                19.5572452545166
+              ],
+              [
+                27802,
+                17.480941772460938
+              ],
+              [
+                3897,
+                16.90046501159668
+              ],
+              [
+                279,
+                16.693666458129883
+              ]
+            ],
+            "judge_top1": 2661,
+            "margin": 0.029508590698242188,
+            "step": 112,
+            "token": 311
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 59,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                2661,
+                19.58675765991211
+              ],
+              [
+                311,
+                19.557252883911133
+              ],
+              [
+                27802,
+                17.480945587158203
+              ],
+              [
+                3897,
+                16.90045928955078
+              ],
+              [
+                279,
+                16.69365882873535
+              ]
+            ],
+            "judge_top1": 2661,
+            "margin": 0.029504776000976562,
+            "step": 112,
+            "token": 311
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-08"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 73,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                19.951440811157227
+              ],
+              [
+                264,
+                19.882238388061523
+              ],
+              [
+                458,
+                16.951940536499023
+              ],
+              [
+                1614,
+                16.229740142822266
+              ],
+              [
+                2238,
+                15.78201675415039
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.06920242309570312,
+            "step": 1,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                32273,
+                19.340801239013672
+              ],
+              [
+                4862,
+                19.319059371948242
+              ],
+              [
+                821,
+                18.64900016784668
+              ],
+              [
+                16533,
+                18.3098201751709
+              ],
+              [
+                11980,
+                16.920259475708008
+              ]
+            ],
+            "judge_top1": 32273,
+            "margin": 0.021741867065429688,
+            "step": 12,
+            "token": 4862
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 73,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                19.951440811157227
+              ],
+              [
+                264,
+                19.882240295410156
+              ],
+              [
+                458,
+                16.951934814453125
+              ],
+              [
+                1614,
+                16.2297420501709
+              ],
+              [
+                2238,
+                15.782014846801758
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.06920051574707031,
+            "step": 1,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                32273,
+                19.340795516967773
+              ],
+              [
+                4862,
+                19.31905746459961
+              ],
+              [
+                821,
+                18.648998260498047
+              ],
+              [
+                16533,
+                18.309810638427734
+              ],
+              [
+                11980,
+                16.920276641845703
+              ]
+            ],
+            "judge_top1": 32273,
+            "margin": 0.021738052368164062,
+            "step": 12,
+            "token": 4862
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-09"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 66,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1965,
+                18.208168029785156
+              ],
+              [
+                1140,
+                18.170236587524414
+              ],
+              [
+                1102,
+                17.830381393432617
+              ],
+              [
+                3175,
+                16.204177856445312
+              ],
+              [
+                738,
+                15.635188102722168
+              ]
+            ],
+            "judge_top1": 1965,
+            "margin": 0.03793144226074219,
+            "step": 48,
+            "token": 1140
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 66,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1965,
+                18.208166122436523
+              ],
+              [
+                1140,
+                18.170236587524414
+              ],
+              [
+                1102,
+                17.830394744873047
+              ],
+              [
+                3175,
+                16.204172134399414
+              ],
+              [
+                738,
+                15.635183334350586
+              ]
+            ],
+            "judge_top1": 1965,
+            "margin": 0.037929534912109375,
+            "step": 48,
+            "token": 1140
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-10"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 15,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 15,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-11"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 90,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                264,
+                17.79368782043457
+              ],
+              [
+                1602,
+                17.782262802124023
+              ],
+              [
+                3330,
+                17.677431106567383
+              ],
+              [
+                11163,
+                17.437164306640625
+              ],
+              [
+                24425,
+                16.653797149658203
+              ]
+            ],
+            "judge_top1": 264,
+            "margin": 0.011425018310546875,
+            "step": 106,
+            "token": 1602
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 90,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                264,
+                17.793676376342773
+              ],
+              [
+                1602,
+                17.782251358032227
+              ],
+              [
+                3330,
+                17.67743492126465
+              ],
+              [
+                11163,
+                17.437158584594727
+              ],
+              [
+                24425,
+                16.653804779052734
+              ]
+            ],
+            "judge_top1": 264,
+            "margin": 0.011425018310546875,
+            "step": 106,
+            "token": 1602
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-12"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 90,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                20143,
+                20.339332580566406
+              ],
+              [
+                304,
+                20.307918548583984
+              ],
+              [
+                323,
+                20.173622131347656
+              ],
+              [
+                5670,
+                17.831449508666992
+              ],
+              [
+                1119,
+                17.155466079711914
+              ]
+            ],
+            "judge_top1": 20143,
+            "margin": 0.031414031982421875,
+            "step": 44,
+            "token": 304
+          },
+          {
+            "judge_top": [
+              [
+                2924,
+                19.556272506713867
+              ],
+              [
+                1191,
+                19.46013641357422
+              ],
+              [
+                387,
+                19.338321685791016
+              ],
+              [
+                1083,
+                18.631826400756836
+              ],
+              [
+                3161,
+                18.521238327026367
+              ]
+            ],
+            "judge_top1": 2924,
+            "margin": 0.09613609313964844,
+            "step": 90,
+            "token": 1191
+          },
+          {
+            "judge_top": [
+              [
+                24154,
+                15.802054405212402
+              ],
+              [
+                4573,
+                15.7660551071167
+              ],
+              [
+                1882,
+                15.4095458984375
+              ],
+              [
+                12499,
+                15.009526252746582
+              ],
+              [
+                12942,
+                15.001171112060547
+              ]
+            ],
+            "judge_top1": 24154,
+            "margin": 0.035999298095703125,
+            "step": 107,
+            "token": 4573
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 90,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                20143,
+                20.339311599731445
+              ],
+              [
+                304,
+                20.307918548583984
+              ],
+              [
+                323,
+                20.17360496520996
+              ],
+              [
+                5670,
+                17.8314266204834
+              ],
+              [
+                1119,
+                17.155460357666016
+              ]
+            ],
+            "judge_top1": 20143,
+            "margin": 0.03139305114746094,
+            "step": 44,
+            "token": 304
+          },
+          {
+            "judge_top": [
+              [
+                2924,
+                19.556276321411133
+              ],
+              [
+                1191,
+                19.46014976501465
+              ],
+              [
+                387,
+                19.33832359313965
+              ],
+              [
+                1083,
+                18.631820678710938
+              ],
+              [
+                3161,
+                18.521259307861328
+              ]
+            ],
+            "judge_top1": 2924,
+            "margin": 0.09612655639648438,
+            "step": 90,
+            "token": 1191
+          },
+          {
+            "judge_top": [
+              [
+                24154,
+                15.802045822143555
+              ],
+              [
+                4573,
+                15.766050338745117
+              ],
+              [
+                1882,
+                15.409549713134766
+              ],
+              [
+                12499,
+                15.009530067443848
+              ],
+              [
+                12942,
+                15.001155853271484
+              ]
+            ],
+            "judge_top1": 24154,
+            "margin": 0.0359954833984375,
+            "step": 107,
+            "token": 4573
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-13"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 68,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                11794,
+                16.187156677246094
+              ],
+              [
+                9956,
+                16.149784088134766
+              ],
+              [
+                12884,
+                15.233392715454102
+              ],
+              [
+                1156,
+                14.829923629760742
+              ],
+              [
+                44734,
+                14.616358757019043
+              ]
+            ],
+            "judge_top1": 11794,
+            "margin": 0.037372589111328125,
+            "step": 1,
+            "token": 9956
+          },
+          {
+            "judge_top": [
+              [
+                1555,
+                20.314529418945312
+              ],
+              [
+                279,
+                20.299287796020508
+              ],
+              [
+                16555,
+                17.935043334960938
+              ],
+              [
+                264,
+                16.95876693725586
+              ],
+              [
+                220,
+                16.891393661499023
+              ]
+            ],
+            "judge_top1": 1555,
+            "margin": 0.015241622924804688,
+            "step": 97,
+            "token": 279
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 68,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                11794,
+                16.187156677246094
+              ],
+              [
+                9956,
+                16.1497802734375
+              ],
+              [
+                12884,
+                15.233392715454102
+              ],
+              [
+                1156,
+                14.829923629760742
+              ],
+              [
+                44734,
+                14.616355895996094
+              ]
+            ],
+            "judge_top1": 11794,
+            "margin": 0.03737640380859375,
+            "step": 1,
+            "token": 9956
+          },
+          {
+            "judge_top": [
+              [
+                1555,
+                20.314546585083008
+              ],
+              [
+                279,
+                20.29928207397461
+              ],
+              [
+                16555,
+                17.935028076171875
+              ],
+              [
+                264,
+                16.95877456665039
+              ],
+              [
+                220,
+                16.89141082763672
+              ]
+            ],
+            "judge_top1": 1555,
+            "margin": 0.015264511108398438,
+            "step": 97,
+            "token": 279
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-14"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 47,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                2055,
+                16.27411651611328
+              ],
+              [
+                576,
+                16.237279891967773
+              ],
+              [
+                362,
+                15.769709587097168
+              ],
+              [
+                15920,
+                15.63528823852539
+              ],
+              [
+                8886,
+                15.631171226501465
+              ]
+            ],
+            "judge_top1": 2055,
+            "margin": 0.03683662414550781,
+            "step": 13,
+            "token": 576
+          },
+          {
+            "judge_top": [
+              [
+                785,
+                20.883623123168945
+              ],
+              [
+                334,
+                20.85639190673828
+              ],
+              [
+                32,
+                18.388254165649414
+              ],
+              [
+                58736,
+                17.349651336669922
+              ],
+              [
+                4416,
+                17.12798500061035
+              ]
+            ],
+            "judge_top1": 785,
+            "margin": 0.027231216430664062,
+            "step": 117,
+            "token": 334
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 47,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                2055,
+                16.274105072021484
+              ],
+              [
+                576,
+                16.237276077270508
+              ],
+              [
+                362,
+                15.769718170166016
+              ],
+              [
+                15920,
+                15.635285377502441
+              ],
+              [
+                8886,
+                15.631163597106934
+              ]
+            ],
+            "judge_top1": 2055,
+            "margin": 0.03682899475097656,
+            "step": 13,
+            "token": 576
+          },
+          {
+            "judge_top": [
+              [
+                785,
+                20.88361358642578
+              ],
+              [
+                334,
+                20.85639190673828
+              ],
+              [
+                32,
+                18.38825798034668
+              ],
+              [
+                58736,
+                17.34964370727539
+              ],
+              [
+                4416,
+                17.12796974182129
+              ]
+            ],
+            "judge_top1": 785,
+            "margin": 0.0272216796875,
+            "step": 117,
+            "token": 334
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-15"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 49,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 49,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-16"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 43,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1181,
+                17.898624420166016
+              ],
+              [
+                279,
+                17.83621597290039
+              ],
+              [
+                264,
+                15.966730117797852
+              ],
+              [
+                1045,
+                14.243035316467285
+              ],
+              [
+                458,
+                14.093719482421875
+              ]
+            ],
+            "judge_top1": 1181,
+            "margin": 0.062408447265625,
+            "step": 1,
+            "token": 279
+          },
+          {
+            "judge_top": [
+              [
+                518,
+                17.21398162841797
+              ],
+              [
+                304,
+                17.140954971313477
+              ],
+              [
+                2176,
+                16.7528076171875
+              ],
+              [
+                389,
+                16.339147567749023
+              ],
+              [
+                2952,
+                14.767212867736816
+              ]
+            ],
+            "judge_top1": 518,
+            "margin": 0.07302665710449219,
+            "step": 21,
+            "token": 304
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 43,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1181,
+                17.898624420166016
+              ],
+              [
+                279,
+                17.836212158203125
+              ],
+              [
+                264,
+                15.96672534942627
+              ],
+              [
+                1045,
+                14.243030548095703
+              ],
+              [
+                458,
+                14.093713760375977
+              ]
+            ],
+            "judge_top1": 1181,
+            "margin": 0.062412261962890625,
+            "step": 1,
+            "token": 279
+          },
+          {
+            "judge_top": [
+              [
+                518,
+                17.213998794555664
+              ],
+              [
+                304,
+                17.140958786010742
+              ],
+              [
+                2176,
+                16.752805709838867
+              ],
+              [
+                389,
+                16.339141845703125
+              ],
+              [
+                2952,
+                14.767228126525879
+              ]
+            ],
+            "judge_top1": 518,
+            "margin": 0.07304000854492188,
+            "step": 21,
+            "token": 304
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-17"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 53,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                323,
+                20.903579711914062
+              ],
+              [
+                11,
+                20.89636993408203
+              ],
+              [
+                553,
+                18.65070343017578
+              ],
+              [
+                13,
+                18.489749908447266
+              ],
+              [
+                1156,
+                16.590341567993164
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.00720977783203125,
+            "step": 16,
+            "token": 11
+          },
+          {
+            "judge_top": [
+              [
+                704,
+                21.777084350585938
+              ],
+              [
+                19,
+                21.67145538330078
+              ],
+              [
+                3328,
+                20.642719268798828
+              ],
+              [
+                20,
+                20.59723472595215
+              ],
+              [
+                18,
+                19.443878173828125
+              ]
+            ],
+            "judge_top1": 704,
+            "margin": 0.10562896728515625,
+            "step": 126,
+            "token": 19
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 53,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                323,
+                20.903589248657227
+              ],
+              [
+                11,
+                20.896364212036133
+              ],
+              [
+                553,
+                18.650711059570312
+              ],
+              [
+                13,
+                18.489748001098633
+              ],
+              [
+                1156,
+                16.590335845947266
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.00722503662109375,
+            "step": 16,
+            "token": 11
+          },
+          {
+            "judge_top": [
+              [
+                704,
+                21.77709197998047
+              ],
+              [
+                19,
+                21.67146873474121
+              ],
+              [
+                3328,
+                20.642704010009766
+              ],
+              [
+                20,
+                20.597227096557617
+              ],
+              [
+                18,
+                19.443891525268555
+              ]
+            ],
+            "judge_top1": 704,
+            "margin": 0.10562324523925781,
+            "step": 126,
+            "token": 19
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-18"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 48,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                13,
+                17.098188400268555
+              ],
+              [
+                11,
+                17.09579086303711
+              ],
+              [
+                382,
+                14.74740982055664
+              ],
+              [
+                1365,
+                14.725594520568848
+              ],
+              [
+                2030,
+                14.244089126586914
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.0023975372314453125,
+            "step": 42,
+            "token": 11
+          },
+          {
+            "judge_top": [
+              [
+                13,
+                17.756078720092773
+              ],
+              [
+                11,
+                17.634889602661133
+              ],
+              [
+                382,
+                15.49013900756836
+              ],
+              [
+                624,
+                14.750417709350586
+              ],
+              [
+                1112,
+                14.747129440307617
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.12118911743164062,
+            "step": 50,
+            "token": 11
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 48,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                13,
+                17.098188400268555
+              ],
+              [
+                11,
+                17.095783233642578
+              ],
+              [
+                382,
+                14.747418403625488
+              ],
+              [
+                1365,
+                14.725606918334961
+              ],
+              [
+                2030,
+                14.2440824508667
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.0024051666259765625,
+            "step": 42,
+            "token": 11
+          },
+          {
+            "judge_top": [
+              [
+                13,
+                17.756067276000977
+              ],
+              [
+                11,
+                17.634883880615234
+              ],
+              [
+                382,
+                15.490148544311523
+              ],
+              [
+                624,
+                14.750408172607422
+              ],
+              [
+                1112,
+                14.747133255004883
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.12118339538574219,
+            "step": 50,
+            "token": 11
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-19"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 34,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 34,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-20"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 75,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                323,
+                19.38949203491211
+              ],
+              [
+                13,
+                19.377281188964844
+              ],
+              [
+                624,
+                18.802391052246094
+              ],
+              [
+                429,
+                18.495744705200195
+              ],
+              [
+                382,
+                18.28829002380371
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.012210845947265625,
+            "step": 29,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                19819,
+                18.53395652770996
+              ],
+              [
+                16523,
+                18.409954071044922
+              ],
+              [
+                85105,
+                17.414077758789062
+              ],
+              [
+                68125,
+                17.384361267089844
+              ],
+              [
+                7402,
+                17.15148162841797
+              ]
+            ],
+            "judge_top1": 19819,
+            "margin": 0.12400245666503906,
+            "step": 74,
+            "token": 16523
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 75,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                323,
+                19.389488220214844
+              ],
+              [
+                13,
+                19.377281188964844
+              ],
+              [
+                624,
+                18.802387237548828
+              ],
+              [
+                429,
+                18.49574851989746
+              ],
+              [
+                382,
+                18.28826332092285
+              ]
+            ],
+            "judge_top1": 323,
+            "margin": 0.01220703125,
+            "step": 29,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                19819,
+                18.53394889831543
+              ],
+              [
+                16523,
+                18.409940719604492
+              ],
+              [
+                85105,
+                17.414081573486328
+              ],
+              [
+                68125,
+                17.384361267089844
+              ],
+              [
+                7402,
+                17.151472091674805
+              ]
+            ],
+            "judge_top1": 19819,
+            "margin": 0.1240081787109375,
+            "step": 74,
+            "token": 16523
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-21"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 2,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                17.71458625793457
+              ],
+              [
+                311,
+                16.801483154296875
+              ],
+              [
+                374,
+                14.488808631896973
+              ],
+              [
+                1378,
+                13.036446571350098
+              ],
+              [
+                525,
+                12.978986740112305
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.9131031036376953,
+            "step": 0,
+            "token": 311
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 2,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                17.714563369750977
+              ],
+              [
+                311,
+                16.801471710205078
+              ],
+              [
+                374,
+                14.488801956176758
+              ],
+              [
+                1378,
+                13.036466598510742
+              ],
+              [
+                525,
+                12.97899055480957
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.9130916595458984,
+            "step": 0,
+            "token": 311
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-22"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 51,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                17.402023315429688
+              ],
+              [
+                264,
+                17.301048278808594
+              ],
+              [
+                9079,
+                16.072683334350586
+              ],
+              [
+                3151,
+                15.386091232299805
+              ],
+              [
+                304,
+                15.360367774963379
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.10097503662109375,
+            "step": 12,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                2331,
+                17.874980926513672
+              ],
+              [
+                13,
+                17.788818359375
+              ],
+              [
+                5980,
+                17.770261764526367
+              ],
+              [
+                11,
+                17.12105369567871
+              ],
+              [
+                3383,
+                16.096668243408203
+              ]
+            ],
+            "judge_top1": 2331,
+            "margin": 0.08616256713867188,
+            "step": 22,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                6188,
+                15.059978485107422
+              ],
+              [
+                3118,
+                15.050545692443848
+              ],
+              [
+                5326,
+                14.913398742675781
+              ],
+              [
+                10449,
+                14.645852088928223
+              ],
+              [
+                15817,
+                14.551459312438965
+              ]
+            ],
+            "judge_top1": 6188,
+            "margin": 0.009432792663574219,
+            "step": 45,
+            "token": 3118
+          },
+          {
+            "judge_top": [
+              [
+                6188,
+                15.939942359924316
+              ],
+              [
+                3118,
+                15.936868667602539
+              ],
+              [
+                16548,
+                15.717645645141602
+              ],
+              [
+                10449,
+                15.438663482666016
+              ],
+              [
+                36918,
+                15.341946601867676
+              ]
+            ],
+            "judge_top1": 6188,
+            "margin": 0.0030736923217773438,
+            "step": 68,
+            "token": 3118
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 51,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                279,
+                17.40203094482422
+              ],
+              [
+                264,
+                17.301048278808594
+              ],
+              [
+                9079,
+                16.072681427001953
+              ],
+              [
+                3151,
+                15.386083602905273
+              ],
+              [
+                304,
+                15.360363960266113
+              ]
+            ],
+            "judge_top1": 279,
+            "margin": 0.100982666015625,
+            "step": 12,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                2331,
+                17.874982833862305
+              ],
+              [
+                13,
+                17.788829803466797
+              ],
+              [
+                5980,
+                17.7702579498291
+              ],
+              [
+                11,
+                17.12105369567871
+              ],
+              [
+                3383,
+                16.09665870666504
+              ]
+            ],
+            "judge_top1": 2331,
+            "margin": 0.08615303039550781,
+            "step": 22,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                6188,
+                15.059976577758789
+              ],
+              [
+                3118,
+                15.050551414489746
+              ],
+              [
+                5326,
+                14.913405418395996
+              ],
+              [
+                10449,
+                14.645840644836426
+              ],
+              [
+                15817,
+                14.55146598815918
+              ]
+            ],
+            "judge_top1": 6188,
+            "margin": 0.009425163269042969,
+            "step": 45,
+            "token": 3118
+          },
+          {
+            "judge_top": [
+              [
+                6188,
+                15.939932823181152
+              ],
+              [
+                3118,
+                15.936872482299805
+              ],
+              [
+                16548,
+                15.71763801574707
+              ],
+              [
+                10449,
+                15.4386625289917
+              ],
+              [
+                36918,
+                15.341949462890625
+              ]
+            ],
+            "judge_top1": 6188,
+            "margin": 0.0030603408813476562,
+            "step": 68,
+            "token": 3118
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-23"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 44,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                7481,
+                16.35067367553711
+              ],
+              [
+                264,
+                16.256784439086914
+              ],
+              [
+                1112,
+                15.985397338867188
+              ],
+              [
+                304,
+                15.404327392578125
+              ],
+              [
+                279,
+                15.191131591796875
+              ]
+            ],
+            "judge_top1": 7481,
+            "margin": 0.09388923645019531,
+            "step": 19,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                13,
+                20.19975471496582
+              ],
+              [
+                11,
+                20.15561866760254
+              ],
+              [
+                323,
+                19.127958297729492
+              ],
+              [
+                624,
+                18.365970611572266
+              ],
+              [
+                429,
+                18.338150024414062
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.04413604736328125,
+            "step": 53,
+            "token": 11
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 44,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                7481,
+                16.350666046142578
+              ],
+              [
+                264,
+                16.25677490234375
+              ],
+              [
+                1112,
+                15.985387802124023
+              ],
+              [
+                304,
+                15.404309272766113
+              ],
+              [
+                279,
+                15.191128730773926
+              ]
+            ],
+            "judge_top1": 7481,
+            "margin": 0.09389114379882812,
+            "step": 19,
+            "token": 264
+          },
+          {
+            "judge_top": [
+              [
+                13,
+                20.199756622314453
+              ],
+              [
+                11,
+                20.155607223510742
+              ],
+              [
+                323,
+                19.12795639038086
+              ],
+              [
+                624,
+                18.365970611572266
+              ],
+              [
+                429,
+                18.33815574645996
+              ]
+            ],
+            "judge_top1": 13,
+            "margin": 0.04414939880371094,
+            "step": 53,
+            "token": 11
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-24"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 56,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                62510,
+                17.395503997802734
+              ],
+              [
+                7525,
+                17.382049560546875
+              ],
+              [
+                7354,
+                17.16372299194336
+              ],
+              [
+                5656,
+                17.127239227294922
+              ],
+              [
+                35495,
+                16.948474884033203
+              ]
+            ],
+            "judge_top1": 62510,
+            "margin": 0.013454437255859375,
+            "step": 6,
+            "token": 7525
+          },
+          {
+            "judge_top": [
+              [
+                22079,
+                20.307117462158203
+              ],
+              [
+                6531,
+                20.155555725097656
+              ],
+              [
+                58663,
+                19.612234115600586
+              ],
+              [
+                8893,
+                17.873212814331055
+              ],
+              [
+                18626,
+                17.727611541748047
+              ]
+            ],
+            "judge_top1": 22079,
+            "margin": 0.15156173706054688,
+            "step": 74,
+            "token": 6531
+          },
+          {
+            "judge_top": [
+              [
+                5175,
+                22.183679580688477
+              ],
+              [
+                3070,
+                22.179994583129883
+              ],
+              [
+                14260,
+                16.966344833374023
+              ],
+              [
+                353,
+                15.71644115447998
+              ],
+              [
+                1565,
+                15.254528999328613
+              ]
+            ],
+            "judge_top1": 5175,
+            "margin": 0.00368499755859375,
+            "step": 83,
+            "token": 3070
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 56,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                62510,
+                17.395496368408203
+              ],
+              [
+                7525,
+                17.382051467895508
+              ],
+              [
+                7354,
+                17.163719177246094
+              ],
+              [
+                5656,
+                17.12723731994629
+              ],
+              [
+                35495,
+                16.948476791381836
+              ]
+            ],
+            "judge_top1": 62510,
+            "margin": 0.013444900512695312,
+            "step": 6,
+            "token": 7525
+          },
+          {
+            "judge_top": [
+              [
+                22079,
+                20.307106018066406
+              ],
+              [
+                6531,
+                20.155561447143555
+              ],
+              [
+                58663,
+                19.612232208251953
+              ],
+              [
+                8893,
+                17.87320327758789
+              ],
+              [
+                18626,
+                17.727628707885742
+              ]
+            ],
+            "judge_top1": 22079,
+            "margin": 0.15154457092285156,
+            "step": 74,
+            "token": 6531
+          },
+          {
+            "judge_top": [
+              [
+                5175,
+                22.18368911743164
+              ],
+              [
+                3070,
+                22.179964065551758
+              ],
+              [
+                14260,
+                16.966346740722656
+              ],
+              [
+                353,
+                15.716439247131348
+              ],
+              [
+                1565,
+                15.254524230957031
+              ]
+            ],
+            "judge_top1": 5175,
+            "margin": 0.0037250518798828125,
+            "step": 83,
+            "token": 3070
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-25"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 29,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                6438,
+                17.465761184692383
+              ],
+              [
+                2083,
+                17.45541000366211
+              ],
+              [
+                1196,
+                15.843828201293945
+              ],
+              [
+                2390,
+                15.427286148071289
+              ],
+              [
+                1887,
+                15.35436725616455
+              ]
+            ],
+            "judge_top1": 6438,
+            "margin": 0.010351181030273438,
+            "step": 10,
+            "token": 2083
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 29,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                6438,
+                17.46576499938965
+              ],
+              [
+                2083,
+                17.45541763305664
+              ],
+              [
+                1196,
+                15.843814849853516
+              ],
+              [
+                2390,
+                15.42728042602539
+              ],
+              [
+                1887,
+                15.354374885559082
+              ]
+            ],
+            "judge_top1": 6438,
+            "margin": 0.010347366333007812,
+            "step": 10,
+            "token": 2083
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-26"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 25,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 25,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-27"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 8,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 8,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-28"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 52,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1410,
+                18.657140731811523
+              ],
+              [
+                1035,
+                18.62078857421875
+              ],
+              [
+                646,
+                17.383708953857422
+              ],
+              [
+                14758,
+                17.30217742919922
+              ],
+              [
+                45380,
+                17.258026123046875
+              ]
+            ],
+            "judge_top1": 1410,
+            "margin": 0.03635215759277344,
+            "step": 26,
+            "token": 1035
+          },
+          {
+            "judge_top": [
+              [
+                1102,
+                18.12525177001953
+              ],
+              [
+                387,
+                18.120878219604492
+              ],
+              [
+                537,
+                17.9454288482666
+              ],
+              [
+                2990,
+                17.930715560913086
+              ],
+              [
+                5240,
+                17.804094314575195
+              ]
+            ],
+            "judge_top1": 1102,
+            "margin": 0.0043735504150390625,
+            "step": 27,
+            "token": 387
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 52,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1410,
+                18.657150268554688
+              ],
+              [
+                1035,
+                18.62078857421875
+              ],
+              [
+                646,
+                17.383724212646484
+              ],
+              [
+                14758,
+                17.302173614501953
+              ],
+              [
+                45380,
+                17.25803565979004
+              ]
+            ],
+            "judge_top1": 1410,
+            "margin": 0.0363616943359375,
+            "step": 26,
+            "token": 1035
+          },
+          {
+            "judge_top": [
+              [
+                1102,
+                18.125253677368164
+              ],
+              [
+                387,
+                18.120874404907227
+              ],
+              [
+                537,
+                17.945425033569336
+              ],
+              [
+                2990,
+                17.93071746826172
+              ],
+              [
+                5240,
+                17.804094314575195
+              ]
+            ],
+            "judge_top1": 1102,
+            "margin": 0.0043792724609375,
+            "step": 27,
+            "token": 387
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-29"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 14,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 14,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-30"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 42,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                10294,
+                15.205375671386719
+              ],
+              [
+                5549,
+                15.203038215637207
+              ],
+              [
+                15003,
+                15.137113571166992
+              ],
+              [
+                47302,
+                14.477624893188477
+              ],
+              [
+                23512,
+                14.418972969055176
+              ]
+            ],
+            "judge_top1": 10294,
+            "margin": 0.0023374557495117188,
+            "step": 39,
+            "token": 5549
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 42,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                10294,
+                15.205378532409668
+              ],
+              [
+                5549,
+                15.20304012298584
+              ],
+              [
+                15003,
+                15.13710880279541
+              ],
+              [
+                47302,
+                14.47762680053711
+              ],
+              [
+                23512,
+                14.41897964477539
+              ]
+            ],
+            "judge_top1": 10294,
+            "margin": 0.002338409423828125,
+            "step": 39,
+            "token": 5549
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-31"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 87,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1156,
+                20.25894546508789
+              ],
+              [
+                13,
+                20.19521713256836
+              ],
+              [
+                3019,
+                19.481693267822266
+              ],
+              [
+                382,
+                18.780637741088867
+              ],
+              [
+                1549,
+                18.05744743347168
+              ]
+            ],
+            "judge_top1": 1156,
+            "margin": 0.06372833251953125,
+            "step": 17,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                11,
+                18.561561584472656
+              ],
+              [
+                311,
+                18.538312911987305
+              ],
+              [
+                504,
+                18.24051284790039
+              ],
+              [
+                10984,
+                17.822126388549805
+              ],
+              [
+                7530,
+                17.695941925048828
+              ]
+            ],
+            "judge_top1": 11,
+            "margin": 0.023248672485351562,
+            "step": 43,
+            "token": 311
+          },
+          {
+            "judge_top": [
+              [
+                3041,
+                22.676488876342773
+              ],
+              [
+                1657,
+                22.665420532226562
+              ],
+              [
+                1293,
+                21.701025009155273
+              ],
+              [
+                1753,
+                20.597089767456055
+              ],
+              [
+                646,
+                18.56976890563965
+              ]
+            ],
+            "judge_top1": 3041,
+            "margin": 0.011068344116210938,
+            "step": 79,
+            "token": 1657
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 87,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1156,
+                20.258949279785156
+              ],
+              [
+                13,
+                20.195220947265625
+              ],
+              [
+                3019,
+                19.481704711914062
+              ],
+              [
+                382,
+                18.780624389648438
+              ],
+              [
+                1549,
+                18.057435989379883
+              ]
+            ],
+            "judge_top1": 1156,
+            "margin": 0.06372833251953125,
+            "step": 17,
+            "token": 13
+          },
+          {
+            "judge_top": [
+              [
+                11,
+                18.56155776977539
+              ],
+              [
+                311,
+                18.538314819335938
+              ],
+              [
+                504,
+                18.240516662597656
+              ],
+              [
+                10984,
+                17.822120666503906
+              ],
+              [
+                7530,
+                17.69594383239746
+              ]
+            ],
+            "judge_top1": 11,
+            "margin": 0.023242950439453125,
+            "step": 43,
+            "token": 311
+          },
+          {
+            "judge_top": [
+              [
+                3041,
+                22.676481246948242
+              ],
+              [
+                1657,
+                22.665414810180664
+              ],
+              [
+                1293,
+                21.701021194458008
+              ],
+              [
+                1753,
+                20.59709358215332
+              ],
+              [
+                646,
+                18.569765090942383
+              ]
+            ],
+            "judge_top1": 3041,
+            "margin": 0.011066436767578125,
+            "step": 79,
+            "token": 1657
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-32"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 38,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1913,
+                17.637718200683594
+              ],
+              [
+                576,
+                17.580209732055664
+              ],
+              [
+                3555,
+                17.397708892822266
+              ],
+              [
+                2055,
+                17.047988891601562
+              ],
+              [
+                2585,
+                16.242687225341797
+              ]
+            ],
+            "judge_top1": 1913,
+            "margin": 0.05750846862792969,
+            "step": 61,
+            "token": 576
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 38,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                1913,
+                17.637720108032227
+              ],
+              [
+                576,
+                17.58020782470703
+              ],
+              [
+                3555,
+                17.3977108001709
+              ],
+              [
+                2055,
+                17.047996520996094
+              ],
+              [
+                2585,
+                16.242679595947266
+              ]
+            ],
+            "judge_top1": 1913,
+            "margin": 0.05751228332519531,
+            "step": 61,
+            "token": 576
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-33"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 35,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                24,
+                22.430789947509766
+              ],
+              [
+                16,
+                22.38047218322754
+              ],
+              [
+                23,
+                20.592266082763672
+              ],
+              [
+                17,
+                19.94750213623047
+              ],
+              [
+                20,
+                19.812917709350586
+              ]
+            ],
+            "judge_top1": 24,
+            "margin": 0.05031776428222656,
+            "step": 34,
+            "token": 16
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 35,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                24,
+                22.430776596069336
+              ],
+              [
+                16,
+                22.380451202392578
+              ],
+              [
+                23,
+                20.592269897460938
+              ],
+              [
+                17,
+                19.947494506835938
+              ],
+              [
+                20,
+                19.812942504882812
+              ]
+            ],
+            "judge_top1": 24,
+            "margin": 0.05032539367675781,
+            "step": 34,
+            "token": 16
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-34"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 55,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                16,
+                22.700227737426758
+              ],
+              [
+                20,
+                22.500383377075195
+              ],
+              [
+                21,
+                22.340627670288086
+              ],
+              [
+                24,
+                20.748109817504883
+              ],
+              [
+                23,
+                20.503360748291016
+              ]
+            ],
+            "judge_top1": 16,
+            "margin": 0.1998443603515625,
+            "step": 18,
+            "token": 20
+          },
+          {
+            "judge_top": [
+              [
+                37002,
+                18.814058303833008
+              ],
+              [
+                61080,
+                18.77167320251465
+              ],
+              [
+                71995,
+                17.711233139038086
+              ],
+              [
+                24421,
+                16.561330795288086
+              ],
+              [
+                90171,
+                16.319618225097656
+              ]
+            ],
+            "judge_top1": 37002,
+            "margin": 0.042385101318359375,
+            "step": 62,
+            "token": 61080
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 55,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                16,
+                22.700239181518555
+              ],
+              [
+                20,
+                22.50039291381836
+              ],
+              [
+                21,
+                22.34062957763672
+              ],
+              [
+                24,
+                20.748096466064453
+              ],
+              [
+                23,
+                20.50336265563965
+              ]
+            ],
+            "judge_top1": 16,
+            "margin": 0.1998462677001953,
+            "step": 18,
+            "token": 20
+          },
+          {
+            "judge_top": [
+              [
+                37002,
+                18.814044952392578
+              ],
+              [
+                61080,
+                18.77167510986328
+              ],
+              [
+                71995,
+                17.71123695373535
+              ],
+              [
+                24421,
+                16.56134033203125
+              ],
+              [
+                90171,
+                16.319625854492188
+              ]
+            ],
+            "judge_top1": 37002,
+            "margin": 0.042369842529296875,
+            "step": 62,
+            "token": 61080
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-35"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 45,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 45,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-36"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 43,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 43,
+        "allowed_near_ties": [],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-37"
+    },
+    {
+      "e_by_o": {
+        "allowance_covered_steps": 39,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                432,
+                17.43927764892578
+              ],
+              [
+                582,
+                17.421117782592773
+              ],
+              [
+                279,
+                17.418296813964844
+              ],
+              [
+                1052,
+                16.412994384765625
+              ],
+              [
+                358,
+                15.954142570495605
+              ]
+            ],
+            "judge_top1": 432,
+            "margin": 0.0209808349609375,
+            "step": 19,
+            "token": 279
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "e_by_r": {
+        "allowance_covered_steps": 39,
+        "allowed_near_ties": [
+          {
+            "judge_top": [
+              [
+                432,
+                17.43927574157715
+              ],
+              [
+                582,
+                17.421117782592773
+              ],
+              [
+                279,
+                17.418296813964844
+              ],
+              [
+                1052,
+                16.413002014160156
+              ],
+              [
+                358,
+                15.954140663146973
+              ]
+            ],
+            "judge_top1": 432,
+            "margin": 0.020978927612304688,
+            "step": 19,
+            "token": 279
+          }
+        ],
+        "divergences": [],
+        "epsilon": 1.9,
+        "expected_steps": 128,
+        "incomplete": null,
+        "nonfinite_steps": [],
+        "steps": 128
+      },
+      "eos_ok": true,
+      "failing": [],
+      "ok": true,
+      "prompt": "gate-38"
+    }
+  ],
+  "source_run": "results/b1batch-bf16-g2-20261207-c984f0f-a2",
+  "summary": {
+    "allowed_near_ties": 94,
+    "epsilon": 1.9,
+    "failing": [],
+    "largest_allowed_margin": 0.9131031036376953,
+    "o_nonfinite": [],
+    "verdict": "pass"
+  }
+}
