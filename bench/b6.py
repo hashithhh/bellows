@@ -265,6 +265,7 @@ def party_entry(arguments):
 
     try:
         out["warmup"] = sweep.cohort(url, LEVEL)  # unprofiled warm-up
+        save()                                    # on disk before any profiling
         for i in range(config["n"]):
             b, window = profiled_cohort(engine, url, traces / f"cohort-{i}.json", cuda=True)
             rows.append({"cohort": i, "window": window, **b})
