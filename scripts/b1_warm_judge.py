@@ -84,6 +84,16 @@ def judge(cases, r_score, o_score, eps, eos_ids):
                         "epsilon": eps}}
 
 
+def code_state():
+    """HEAD and whether tracked files differ from it (results/ holds untracked attempts)."""
+    def git(*a):
+        return subprocess.run(["git", *a], cwd=gpu.ROOT, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    return {"git_sha": git("rev-parse", "HEAD"),
+            "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
@@ -93,11 +103,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     # R and the gate come from this checkout: the finalizer requires it to be the measured code.
     # Taken before anything is written; tracked files only, since results/ holds untracked runs.
-    code = {"git_sha": subprocess.run(["git", "rev-parse", "HEAD"], cwd=gpu.ROOT, check=True,
-                                      capture_output=True, text=True).stdout.strip(),
-            "git_dirty": bool(subprocess.run(
-                ["git", "status", "--porcelain", "--untracked-files=no"], cwd=gpu.ROOT,
-                check=True, capture_output=True, text=True).stdout.strip())}
+    code = code_state()
 
     run = json.loads((args.run_dir / "b1.json").read_text())
     # Also batch runs with the cache off (docs/prereg/B1-batch.md §6): there the second stream
@@ -138,6 +144,8 @@ def main(argv=None):
     result["source_run"] = str(args.run_dir)
     # Binds the judgment to this attempt's recorded bytes, whatever path it is read from later.
     result.update(code)
+    # Checked again at the end, as measurement.py does: R and O ran from this live checkout.
+    result["code_changed"] = code_state() != code
     result["input_problems"] = gpu.input_problems(args.model_dir)
     result["captures_sha256"] = hashlib.sha256(raw).hexdigest()
     # B1.md §2 pins the software; the parties run on this interpreter.

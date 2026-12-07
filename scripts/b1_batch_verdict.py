@@ -154,8 +154,8 @@ def adr018_in_force(rules_sha, root=ROOT):
     return bool(ADR018_HEADING.search(text))
 
 
-# B1.md §2: the software pinned at registration (torch is checked against the attempt's own).
-PINNED_PACKAGES = {"transformers": "5.26.0", "tokenizers": "0.23.3"}
+# B1.md §2: the software pinned at registration (uv.lock, cu132 extra for the GPU).
+PINNED_PACKAGES = {"torch": "2.15.0+cu132", "transformers": "5.26.0", "tokenizers": "0.23.3"}
 
 
 def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, torch=None):
@@ -175,9 +175,11 @@ def eos_judge_problems(judge, captures_sha256, epsilon, measured_commit=None, to
             or judge.get("git_dirty") is not False:
         invalid.append(f"the stream judge ran on {judge.get('git_sha')!r} (dirty "
                        f"{judge.get('git_dirty')!r}), not the measured commit {measured_commit!r}")
-    want = {**PINNED_PACKAGES, "torch": torch}
-    if torch is None or judge.get("packages") != want:
-        invalid.append(f"the stream judge ran on {judge.get('packages')!r}, registered {want!r}")
+    if judge.get("packages") != PINNED_PACKAGES or torch != PINNED_PACKAGES["torch"]:
+        invalid.append(f"the stream judge ran on {judge.get('packages')!r} and the attempt on "
+                       f"torch {torch!r}; registered {PINNED_PACKAGES!r}")
+    if judge.get("code_changed"):
+        invalid.append("the judge's checkout changed while it ran")
     if judge.get("input_problems") != []:
         invalid.append(f"the stream judge's model or gate inputs: {judge.get('input_problems')!r}")
     if "o_nonfinite" not in summary or summary["o_nonfinite"]:
