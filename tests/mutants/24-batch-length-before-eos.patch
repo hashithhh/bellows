@@ -1,8 +1,8 @@
 diff --git a/src/bellows/batch_engine.py b/src/bellows/batch_engine.py
-index 59dc9ba..774ca03 100644
+index ec748af..659498c 100644
 --- a/src/bellows/batch_engine.py
 +++ b/src/bellows/batch_engine.py
-@@ -330,10 +330,10 @@ class BatchEngine:
+@@ -332,10 +332,10 @@ class BatchEngine:
          for s, token in zip(batch, tokens):
              s.generated.append(token)
              s.payload["request"].events.put(Token(token))
