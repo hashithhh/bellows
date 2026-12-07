@@ -22,6 +22,7 @@ import sys
 from bench import sweep
 
 LEVEL = 16
+STOP_TIMEOUT_S = 900
 DEVICE_CATS = ("kernel", "gpu_memcpy", "gpu_memset")
 
 
@@ -113,7 +114,9 @@ def profiled_cohort(engine, url, trace_path, *, cuda):
 
     engine.run_on_engine_thread(start)
     result = sweep.cohort(url, LEVEL)
-    engine.run_on_engine_thread(stop)
+    # Stopping processes every CUDA activity record of the cohort: the 2026-12-07 GPU dry run
+    # took over 60 s for one 64-request cohort, so this waits up to STOP_TIMEOUT_S.
+    engine.run_on_engine_thread(stop, timeout=STOP_TIMEOUT_S)
     prof.export_chrome_trace(str(trace_path))
     events = json.loads(Path(trace_path).read_text())["traceEvents"]
     b = breakdown(events)
