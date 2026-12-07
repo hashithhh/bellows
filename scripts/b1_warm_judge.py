@@ -18,6 +18,7 @@ its output is evidence for that decision, not a B1 result.
 
 import argparse
 import base64
+import hashlib
 import json
 from pathlib import Path
 
@@ -67,6 +68,9 @@ def judge(cases, r_score, o_score, eps, eos_ids):
         rows.append(row)
     return {"prompts": rows,
             "summary": {"verdict": "pass" if all(r["ok"] for r in rows) else "fail",
+                        # B1.md §5: a non-finite O logit is a broken oracle, not a failure.
+                        "o_nonfinite": [r["prompt"] for r in rows
+                                        if "e_by_o" in r and r["e_by_o"]["nonfinite_steps"]],
                         "failing": [r["prompt"] for r in rows if not r["ok"]],
                         "allowed_near_ties": sum(len(r[c]["allowed_near_ties"])
                                                  for r in rows if "e_by_r" in r
@@ -122,6 +126,9 @@ def main(argv=None):
     o_score = gpu.stored_judge(support.read_json(work / "o-out.json")["scores"])
     result = judge(cases, r_score, o_score, args.epsilon, set(gpu.EOS_IDS))
     result["source_run"] = str(args.run_dir)
+    # Binds the judgment to this attempt's recorded bytes, whatever path it is read from later.
+    result["captures_sha256"] = hashlib.sha256((args.run_dir / "captures.json").read_bytes()
+                                               ).hexdigest()
     support.write_json(out / "warm.json", result)
     print(json.dumps(result["summary"], indent=1))
     return 0 if result["summary"]["verdict"] == "pass" else 1

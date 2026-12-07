@@ -133,6 +133,7 @@ def gpu_problems(summary):
 
 
 # B1-batch amendment for ADR-018: present in the rules an attempt recorded at its start.
+# A draft carries "(DRAFT" in its heading instead of a date, so it never matches.
 ADR018_HEADING = re.compile(r"^## Amendment \d{4}-\d{2}-\d{2} — ADR-018\b", re.M)
 EOS_ONLY = re.compile(r"^fail: gate-\d+: EOS check failed\b")
 
@@ -151,36 +152,44 @@ def adr018_in_force(rules_sha, root=ROOT):
     return bool(ADR018_HEADING.search(text))
 
 
-def eos_judge_problems(judge, run_dir):
-    """Why a scripts/b1_warm_judge.py result cannot stand for this attempt's ignore_eos=false
-    streams (ADR-018 clause 2)."""
+def eos_judge_problems(judge, captures_sha256, epsilon):
+    """Why a scripts/b1_warm_judge.py result cannot stand as this attempt's judgment of its
+    ignore_eos=false streams (ADR-018 clause 2). Returns (invalid, failing)."""
     if judge is None:
-        return ["no judge of the ignore_eos=false streams (scripts/b1_warm_judge.py)"]
-    problems = []
-    if run_dir is not None and Path(judge.get("source_run", "")).resolve() != Path(run_dir).resolve():
-        problems.append(f"the stream judge scored {judge.get('source_run')!r}, not this attempt")
+        return ["no judge of the ignore_eos=false streams (scripts/b1_warm_judge.py)"], []
     summary = judge.get("summary") or {}
-    if summary.get("verdict") != "pass" or summary.get("failing"):
-        problems.append(f"the ignore_eos=false streams fail R or O: {summary.get('failing')}")
-    return problems
+    invalid = []
+    if not captures_sha256 or judge.get("captures_sha256") != captures_sha256:
+        invalid.append("the stream judge did not score this attempt's captures.json")
+    if epsilon is None or summary.get("epsilon") != epsilon:
+        invalid.append(f"the stream judge used ε {summary.get('epsilon')!r}, the attempt "
+                       f"{epsilon!r}")
+    if "o_nonfinite" not in summary or summary["o_nonfinite"]:
+        invalid.append(f"oracle O gave non-finite logits: {summary.get('o_nonfinite')!r}")
+    failing = ([] if summary.get("verdict") == "pass" and not summary.get("failing")
+               else [f"ignore_eos=false streams fail R or O: {summary.get('failing')}"])
+    return invalid, failing
 
 
-def apply_adr018(result, b1, judge, run_dir=None):
-    """ADR-018 (bf16, batch > 1): a FAIL that comes only from B1.md §8's identity clause becomes a
-    PASS when every ignore_eos=false stream passes R and O and stops at its own EOS or length.
-    Anything else (strict tier, another failure, an invalid or uncovered attempt) is unchanged."""
+def apply_adr018(result, b1, judge, captures_sha256):
+    """ADR-018 (bf16, batch > 1), applied after §5: B1.md §8's identity clause gives way to the
+    judge of every ignore_eos=false stream by R and O. Validity first; then any other failure
+    stands; then the judge (a broken judge is INVALID, a failing one FAIL); then coverage."""
+    if result["verdict"] == "INVALID" or b1.get("tier") != "bf16":
+        return result
     reasons = (b1.get("batch_verdict") or {}).get("reasons") or []
-    if (result["verdict"] != "FAIL" or b1.get("tier") != "bf16" or not reasons
-            or not all(EOS_ONLY.match(r) for r in reasons)
-            or (b1.get("summary") or {}).get("invalid")):
+    if any(r.startswith("fail: ") and not EOS_ONLY.match(r) for r in reasons):
         return result
-    problems = eos_judge_problems(judge, run_dir)
-    if problems:
-        result["reasons"] += [f"ADR-018: {p}" for p in problems]
-        return result
-    result["verdict"] = "PASS"
-    result["adr018"] = {"applied": True, "replaced": len(reasons),
-                        "judge": (judge.get("summary") or {})}
+    invalid, failing = eos_judge_problems(judge, captures_sha256,
+                                          (b1.get("summary") or {}).get("epsilon"))
+    missed = [r for r in reasons if r.startswith("coverage missed")]
+    replaced = [r for r in reasons if EOS_ONLY.match(r)]
+    result["reasons"] = ([r for r in result["reasons"] if r not in replaced]
+                         + [f"ADR-018: {r}" for r in invalid + failing])
+    result["verdict"] = ("INVALID" if invalid else "FAIL" if failing
+                         else "INVALID" if missed else "PASS")
+    result["adr018"] = {"identity_failures_replaced": len(replaced),
+                        "judge": (judge or {}).get("summary")}
     return result
 
 
@@ -250,8 +259,10 @@ def main(argv=None):
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
                      mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
     if adr018_in_force((b1.get("batch") or {}).get("rules_sha")):
-        judge = read_or_empty(args.eos_judge) or None if args.eos_judge else None
-        result = apply_adr018(result, b1, judge, args.run_dir)
+        judge = (read_or_empty(args.eos_judge) or None) if args.eos_judge else None
+        captures = args.run_dir / "captures.json"
+        result = apply_adr018(result, b1, judge,
+                              file_sha256(captures) if captures.exists() else None)
     support.write_json(args.run_dir / "verdict.json", result)
     print(result["verdict"], *result["reasons"][:10], sep="\n  ")
     return 0
