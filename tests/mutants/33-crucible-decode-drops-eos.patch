@@ -1,0 +1,10 @@
+diff --git a/src/bellows/model/crucible.py b/src/bellows/model/crucible.py
+index 887985e..c3b4680 100644
+--- a/src/bellows/model/crucible.py
++++ b/src/bellows/model/crucible.py
+@@ -163,4 +163,4 @@ class Codec:
+         return self.tokenizer.encode(text)
+ 
+     def decode(self, ids: Sequence[int]) -> str:
+-        return self.tokenizer.decode(list(ids))
++        return self.tokenizer.decode([i for i in ids if i != self.eos_id])

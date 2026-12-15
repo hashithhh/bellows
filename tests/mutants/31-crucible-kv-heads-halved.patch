@@ -1,0 +1,13 @@
+diff --git a/src/bellows/model/crucible.py b/src/bellows/model/crucible.py
+index 887985e..e004793 100644
+--- a/src/bellows/model/crucible.py
++++ b/src/bellows/model/crucible.py
+@@ -47,7 +47,7 @@ def read_config(path: Path) -> qwen3.Qwen3Config:
+     return qwen3.Qwen3Config(
+         vocab_size=raw["vocab_size"], hidden_size=d, intermediate_size=raw["d_ff"],
+         num_hidden_layers=raw["n_layers"], num_attention_heads=heads,
+-        num_key_value_heads=heads,          # plain multi-head attention: one K/V head per query head
++        num_key_value_heads=heads // 2,          # plain multi-head attention: one K/V head per query head
+         head_dim=d // heads, rms_norm_eps=raw["norm_eps"], rope_theta=raw["rope_theta"],
+         max_position_embeddings=raw["context"], tie_word_embeddings=True)
+ 
