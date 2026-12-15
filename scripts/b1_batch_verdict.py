@@ -39,7 +39,7 @@ REGISTERED = {"preregistration_file": "docs/prereg/B1-batch.md", "model_id": "Qw
               "expected_power_limit_w": 60.0}
 # B10 (bench/prereg/B10.md §4): the same verdict for Crucible's gate runs.
 REGISTERED_B10 = {"preregistration_file": "bench/prereg/B10.md", "model_id": "crucible-s25",
-                  "model_revision": "4a80d07c", "expected_power_limit_w": 60.0}
+                  "model_revision": "39461b8a540c9ae901f4250bf1d444883bd9de44", "expected_power_limit_w": 60.0}
 GPU_NAME = "NVIDIA GeForce RTX 4050 Laptop GPU"
 TIER_DTYPE = {"strict": "fp32", "bf16": "bf16"}
 ROOT = Path(__file__).resolve().parents[1]
