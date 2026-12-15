@@ -95,14 +95,15 @@ def cohort(base_url, concurrency, *, prompt=None, prompt_ids=None, output_tokens
     return summary
 
 
-def build_engine(arm, model, pool, eos_ids, token_budget=None):
-    """token_budget None keeps the engine's default (max_len); B8 sets 4,096 (bench/prereg/B8.md)."""
+def build_engine(arm, model, pool, eos_ids, token_budget=None, max_len=MAX_CONTEXT):
+    """token_budget None keeps the engine's default (max_len); B8 sets 4,096 (bench/prereg/B8.md).
+    max_len: B10 serves Crucible at its 512-token context."""
     if arm == "sequential":
         from bellows.engine import Engine
-        return Engine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool)
+        return Engine(model, max_len=max_len, eos_ids=eos_ids, kv_pool=pool)
     if arm in ("static", "continuous"):
         from bellows.batch_engine import BatchEngine
-        return BatchEngine(model, max_len=MAX_CONTEXT, eos_ids=eos_ids, kv_pool=pool,
+        return BatchEngine(model, max_len=max_len, eos_ids=eos_ids, kv_pool=pool,
                            max_batch=MAX_BATCH, static=arm == "static",
                            token_budget=token_budget)
     raise ValueError(f"unknown arm {arm!r}")
@@ -115,7 +116,7 @@ def arm_order(trial, arms):
 
 
 def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, reference=False,
-            token_budget=None, results=None):
+            token_budget=None, results=None, max_len=MAX_CONTEXT, workload=None):
     """Fresh pool, engine and server; one warm-up cohort (not timed into the results, but its
     records go to `warmups[arm]` when a dict is given); then one cohort per level.
 
@@ -125,18 +126,19 @@ def run_arm(arm, model, codec, eos_ids, levels, make_pool, *, warmups=None, refe
     failure in this arm leaves it with the caller."""
     from bench.b9 import serve, stream
 
-    engine = build_engine(arm, model, make_pool(), eos_ids, token_budget)
+    workload = workload or {}   # B10: cohort(prompt=..., prompt_ids=...) for another model
+    engine = build_engine(arm, model, make_pool(), eos_ids, token_budget, max_len)
     engine.start()
     url, server, thread, sock = serve(engine, codec)
     try:
-        warm = cohort(url, max(levels))  # warm-up: allocator, kernels and HTTP paths
+        warm = cohort(url, max(levels), **workload)  # warm-up: allocator, kernels and HTTP paths
         for record in warm["records"]:
             record["warmup"] = True
         if warmups is not None:
             warmups[arm] = warm
         results = {} if results is None else results
         for c in levels:
-            results[c] = cohort(url, c)
+            results[c] = cohort(url, c, **workload)
             if hasattr(engine, "stats"):
                 results[c]["engine_stats"] = dict(engine.stats)
         if reference:

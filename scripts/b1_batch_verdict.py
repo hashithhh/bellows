@@ -37,6 +37,9 @@ SERVER_PATH_TESTS = ("test_batch_eos_on_the_last_allowed_token_through_the_serve
 REGISTERED = {"preregistration_file": "docs/prereg/B1-batch.md", "model_id": "Qwen/Qwen3-0.6B",
               "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
               "expected_power_limit_w": 60.0}
+# B10 (bench/prereg/B10.md §4): the same verdict for Crucible's gate runs.
+REGISTERED_B10 = {"preregistration_file": "bench/prereg/B10.md", "model_id": "crucible-s25",
+                  "model_revision": "4a80d07c", "expected_power_limit_w": 60.0}
 GPU_NAME = "NVIDIA GeForce RTX 4050 Laptop GPU"
 TIER_DTYPE = {"strict": "fp32", "bf16": "bf16"}
 ROOT = Path(__file__).resolve().parents[1]
@@ -104,7 +107,7 @@ def mutant_problems(text, measured_commit, same_code=None):
     return problems
 
 
-def measurement_problems(summary, tier):
+def measurement_problems(summary, tier, registered=None):
     """Why the wrapper's summary.json is not a complete, valid record of the registered run."""
     problems = []
     if summary.get("valid") is not True or summary.get("invalid_reasons") != [] \
@@ -113,7 +116,7 @@ def measurement_problems(summary, tier):
     problems += [f"measurement: {r}" for r in summary.get("invalid_reasons") or []]
     if summary.get("git_dirty") is not False:
         problems.append("the measured tree was dirty or not recorded")
-    want = {**REGISTERED, "dtype": TIER_DTYPE.get(tier)}
+    want = {**(registered or REGISTERED), "dtype": TIER_DTYPE.get(tier)}
     for key, need in want.items():
         got = summary.get(key)
         same = (str(got).endswith(need) if key == "preregistration_file"
@@ -235,11 +238,11 @@ def apply_adr018(result, b1, judge, captures_sha256, measured_commit=None, torch
     return result
 
 
-def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None):
+def combine(b1, summary, score, *, log_sha=None, mutants=(), inputs=None, registered=None):
     """§5's table over the whole record. `mutants`: mutant_problems() of the log. Returns
     {"verdict", "reasons", ...}."""
     provisional = b1.get("batch_verdict") or {}
-    invalid = measurement_problems(summary, b1.get("tier"))
+    invalid = measurement_problems(summary, b1.get("tier"), registered)
     if not provisional or not provisional.get("provisional"):
         invalid.append("b1.json has no provisional batch verdict (not a batch run)")
     batch = b1.get("batch") or {}
@@ -281,6 +284,8 @@ def main(argv=None):
     parser.add_argument("--eos-judge", type=Path,
                         help="bf16 under ADR-018: warm.json from scripts/b1_warm_judge.py on this "
                              "run directory")
+    parser.add_argument("--registration", choices=("b1-batch", "b10"), default="b1-batch",
+                        help="b10: a Crucible gate run (bench/prereg/B10.md §4)")
     args = parser.parse_args(argv)
     # The wrapper's record first: when a start check fails the workload never runs, so b1.json
     # may be absent, and the attempt still gets its INVALID verdict with the recorded reasons.
@@ -300,7 +305,8 @@ def main(argv=None):
         text += f"\n(could not keep a copy of the log: {error})"  # makes the evidence fail
     result = combine(b1, summary, mutation_score(text),
                      log_sha=hashlib.sha256(text.encode()).hexdigest(),
-                     mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs)
+                     mutants=mutant_problems(text, summary.get("git_sha")), inputs=inputs,
+                     registered=REGISTERED_B10 if args.registration == "b10" else None)
     in_force = adr018_in_force((b1.get("batch") or {}).get("rules_sha"))
     if in_force is None:
         result["verdict"] = "INVALID"
