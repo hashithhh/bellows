@@ -153,6 +153,24 @@ def oracle_last_logits(hf_model):
     return last_logits
 
 
+def crucible_last_logits(model):
+    """O for Crucible (bench/prereg/B10.md §4): Crucible's own `Transformer` (the training code,
+    tests/oracle/crucible_model.py), fp32, no cache, forward only. Refuses anything else."""
+    import torch
+
+    dtypes = {p.dtype for p in model.parameters()}
+    if type(model).__name__ != "Transformer" or dtypes != {torch.float32}:
+        raise ValueError(f"the Crucible oracle must be its fp32 Transformer, got "
+                         f"{type(model).__name__} with {dtypes}")
+    device = next(model.parameters()).device
+
+    def last_logits(prefix):
+        with torch.no_grad():
+            return model(torch.tensor([prefix], device=device))[0, -1]
+
+    return last_logits
+
+
 def reference_judge(reference, model, top_k=TOP_K):
     """R through `reference.score` (docs/specs/reference.md).
 

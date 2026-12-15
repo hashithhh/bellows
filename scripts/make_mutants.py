@@ -16,6 +16,7 @@ Q, E, R = "src/bellows/model/qwen3.py", "src/bellows/engine.py", "src/bellows/re
 P = "src/bellows/kv/block_table.py"
 X = "src/bellows/kv/prefix_cache.py"
 S, B = "src/bellows/scheduler.py", "src/bellows/batch_engine.py"
+C = "src/bellows/model/crucible.py"
 MUTANTS = {
  "1-rope-shift-after-prefill": [(Q, "torch.arange(s, s + ids.numel(),", "torch.arange(s + (s > 0), s + (s > 0) + ids.numel(),")],
  "2-kv-next-slot": [(Q, "self.k[layer, :, self.length:self.length + k.shape[1]] = k\n        self.v[layer, :, self.length:self.length + v.shape[1]] = v", "self.k[layer, :, self.length + 1:self.length + 1 + k.shape[1]] = k\n        self.v[layer, :, self.length + 1:self.length + 1 + v.shape[1]] = v")],
@@ -59,6 +60,12 @@ MUTANTS = {
  "27-sched-budget-charges-decode": [(S, "        budget = self.token_budget\n", "        budget = self.token_budget - len(step.decode)\n")],
  "28-sched-static-admits-mid-flight": [(S, "        elif self.static and busy:", "        elif False and self.static and busy:")],
  "29-metrics-bucket-exclusive": [("src/bellows/metrics.py", "            if value <= bound:", "            if value < bound:")],
+ # Phase 5 (bench/prereg/B10.md §8): the Crucible adapter and codec, killed by
+ # tests/contract/test_model_crucible.py or tests/b1/test_b1_crucible_cpu.py.
+ "30-crucible-gelu-tanh": [(C, "h = F.gelu(F.linear(self.post_attention_layernorm(x), self.up_proj))", "h = F.gelu(F.linear(self.post_attention_layernorm(x), self.up_proj), approximate=\"tanh\")")],
+ "31-crucible-kv-heads-halved": [(C, "        num_key_value_heads=heads,", "        num_key_value_heads=heads // 2,")],
+ "32-crucible-head-untied": [(C, "        self.lm_head = self.embed_tokens            # tied (Crucible ADR-0006)", "        self.lm_head = torch.nn.Parameter(torch.randn_like(self.embed_tokens), requires_grad=False)")],
+ "33-crucible-decode-drops-eos": [(C, "        return self.tokenizer.decode(list(ids))", "        return self.tokenizer.decode([i for i in ids if i != self.eos_id])")],
 }
 for name, edits in MUTANTS.items():
     for path, a, b in edits:
