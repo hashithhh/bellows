@@ -124,3 +124,64 @@ def lively_cases(lively_checkpoint, oracle):
         else:
             pytest.fail(f"no margin-safe lively prompt of length {n} in 40 draws")
     return cases
+
+
+# Phase 5 (bench/prereg/B10.md): a tiny Crucible, built by Crucible's own training code
+# (tests/oracle/crucible_model.py) and converted by scripts/convert_crucible.py, with a tiny BPE
+# trained by the vendored Crucible tokenizer.
+CRUCIBLE_TINY = {"vocab_size": 301, "d_model": 64, "n_layers": 2, "n_heads": 4, "context": 128,
+                 "d_ff": 256, "rope_theta": 10_000.0, "norm_eps": 1e-6, "init_std": 0.02,
+                 "tie_embeddings": True}
+CRUCIBLE_TEXT = ("Once upon a time, there was a little girl named Lily. She loved to play "
+                 "outside in the sun. One day, she saw a big red ball. \"Can I play?\" she "
+                 "asked. Her mom said yes, and Lily was very happy.\n") * 4
+# As for the lively Qwen fixture: at init scale the model mostly repeats one token, so the
+# weights are scaled until greedy output depends on attention and position.
+CRUCIBLE_SCALE = 6
+
+
+@pytest.fixture(scope="session")
+def crucible_oracle():
+    """Crucible's own Transformer class (the training code), fp32."""
+    pytest.importorskip("torch")
+    from oracle import crucible_model
+
+    return crucible_model
+
+
+@pytest.fixture(scope="session")
+def tiny_crucible_tokenizer(tmp_path_factory):
+    from bellows.model.crucible_bpe import Tokenizer
+
+    t = Tokenizer()
+    t.train(CRUCIBLE_TEXT, CRUCIBLE_TINY["vocab_size"] - 1)
+    t.register_special_tokens({"<|endoftext|>": CRUCIBLE_TINY["vocab_size"] - 1})
+    prefix = tmp_path_factory.mktemp("crucible-bpe") / "tiny"
+    t.save(str(prefix))
+    return prefix.with_suffix(".model")
+
+
+@pytest.fixture(scope="session")
+def tiny_crucible(crucible_oracle, tiny_crucible_tokenizer, tmp_path_factory):
+    """(model directory, oracle Transformer) for one seeded tiny Crucible."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("safetensors")
+    from scripts.convert_crucible import convert
+
+    torch.manual_seed(SEED)
+    oracle = crucible_model_build(crucible_oracle, torch)
+    out = tmp_path_factory.mktemp("tiny-crucible") / "model"
+    convert(oracle.state_dict(), CRUCIBLE_TINY, tiny_crucible_tokenizer, out)
+    return out, oracle
+
+
+def crucible_model_build(crucible_oracle, torch):
+    model = crucible_oracle.Transformer(crucible_oracle.ModelConfig(**CRUCIBLE_TINY))
+    g = torch.Generator().manual_seed(SEED + 7)
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if name.endswith("norm.weight"):
+                p.copy_(1 + 0.1 * torch.randn(p.shape, generator=g))
+            elif "proj" in name:
+                p.mul_(CRUCIBLE_SCALE)
+    return model.eval()

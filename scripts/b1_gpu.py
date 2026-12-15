@@ -46,7 +46,7 @@ READ_TIMEOUT_S, DEADLINE_S = 60, 300
 # Batch runs (docs/prereg/B1-batch.md): a request may wait for admission for a long time with no
 # bytes, which is not a stall, so each read may take as long as the whole request.
 BATCH_TIMEOUT_S = 900
-BATCH_MAX = 16          # B1-batch §1 / proposed ADR-019
+BATCH_MAX = 16          # B1-batch §1 / ADR-019
 BATCH_TOKEN_BUDGET = 2048
 BATCH_POOLS = {"staggered": 320, "all": 64}   # B1-batch §3: G1 and G2 pools, in 16-token blocks
 KV_BLOCK_SIZE = 16  # ADR-011
@@ -127,22 +127,22 @@ def serve_entry(arguments):
     torch.cuda.synchronize()
 
 
-async def _capture(base_url, body, timeout, deadline, release=None):
+async def _capture(base_url, body, timeout, deadline, release=None, vocab_size=VOCAB_SIZE):
     """`release`: an asyncio.Event a staggered sender (B1-batch §3, G1) waits on: set once the
     first token event is complete (`harness.FirstTokenWatch`), and when the request ends."""
     try:
-        return await _capture_inner(base_url, body, timeout, deadline, release)
+        return await _capture_inner(base_url, body, timeout, deadline, release, vocab_size)
     finally:
         if release is not None:
             release.set()
 
 
-async def _capture_inner(base_url, body, timeout, deadline, release):
+async def _capture_inner(base_url, body, timeout, deadline, release, vocab_size=VOCAB_SIZE):
     import httpx
 
     harness = support_harness()
     limit = harness.MAX_BODY_BYTES
-    watch = harness.FirstTokenWatch(VOCAB_SIZE) if release is not None else None
+    watch = harness.FirstTokenWatch(vocab_size) if release is not None else None
     record = {"status": None, "content_type": None, "body": b"", "problem": None}
     try:
         async with asyncio.timeout(deadline):
@@ -165,7 +165,7 @@ async def _capture_inner(base_url, body, timeout, deadline, release):
 
 
 def capture_batch(base_url, requests, sending, *, timeout=BATCH_TIMEOUT_S,
-                  deadline=BATCH_TIMEOUT_S):
+                  deadline=BATCH_TIMEOUT_S, vocab_size=VOCAB_SIZE):
     """B1-batch §2–§3: every request ([(text, ignore_eos)]) to E concurrently, kept byte for byte.
     "all" (G2): `harness.burst`, every request written back to back in order with no wait on any
     response; "staggered" (G1): request k+1 once request k's first token event is complete. Each
@@ -177,7 +177,7 @@ def capture_batch(base_url, requests, sending, *, timeout=BATCH_TIMEOUT_S,
 
     async def one(body, release):
         t_send = time.perf_counter_ns()
-        record = await _capture(base_url, body, timeout, deadline, release)
+        record = await _capture(base_url, body, timeout, deadline, release, vocab_size)
         record["t_send_ns"], record["t_eof_ns"] = t_send, time.perf_counter_ns()
         return record
 

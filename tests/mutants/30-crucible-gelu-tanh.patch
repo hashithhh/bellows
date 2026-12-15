@@ -1,0 +1,13 @@
+diff --git a/src/bellows/model/crucible.py b/src/bellows/model/crucible.py
+index 887985e..330c8be 100644
+--- a/src/bellows/model/crucible.py
++++ b/src/bellows/model/crucible.py
+@@ -112,7 +112,7 @@ class Layer(torch.nn.Module):
+         a, new_kv = self.self_attn(self.input_layernorm(x), cos, sin, segments)
+         x = x + a
+         # Exact GELU (erf), F.gelu's default and what Crucible trained with.
+-        h = F.gelu(F.linear(self.post_attention_layernorm(x), self.up_proj))
++        h = F.gelu(F.linear(self.post_attention_layernorm(x), self.up_proj), approximate="tanh")
+         return x + F.linear(h, self.down_proj), new_kv
+ 
+ 

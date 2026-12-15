@@ -4,7 +4,7 @@
 Spec: docs/specs/scheduler.md. Pure bookkeeping over the KV pool: no model, no thread. The batch
 engine asks for a step, runs it as one forward (ADR-014), then reports finished sequences.
 
-Policy (bench/prereg/B5.md §2; ADR-013; constants proposed as ADR-019):
+Policy (bench/prereg/B5.md §2; ADR-013; constants in ADR-019):
 - Admission is strict FCFS by original arrival: if the oldest waiting sequence does not fit,
   nobody behind it is admitted. Skipping it would let a stream of small requests starve a big one.
 - Blocks are taken on demand, one step at a time. A sequence is admitted only if the pool can

@@ -1,0 +1,1 @@
+{"model_dir": "/home/hashithhh/.cache/bellows-models/crucible-s25-4a80d07c", "port": 56377, "kv_blocks": 320, "stop_file": "/home/hashithhh/projects/bellows-pt/results/b10-g1-20261215-6eb2b37/work/stop", "trace_file": "/home/hashithhh/projects/bellows-pt/results/b10-g1-20261215-6eb2b37/work/e-trace.json"}

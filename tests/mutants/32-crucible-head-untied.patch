@@ -1,0 +1,13 @@
+diff --git a/src/bellows/model/crucible.py b/src/bellows/model/crucible.py
+index 887985e..e5d06c6 100644
+--- a/src/bellows/model/crucible.py
++++ b/src/bellows/model/crucible.py
+@@ -130,7 +130,7 @@ class Crucible(qwen3.Qwen3):
+             Layer({k[len(p):]: v for k, v in weights.items() if k.startswith(p)}, config)
+             for p in (f"blocks.{i}." for i in range(config.num_hidden_layers)))
+         self.norm = qwen3.RMSNorm(weights["final_norm.weight"], config.rms_norm_eps)
+-        self.lm_head = self.embed_tokens            # tied (Crucible ADR-0006)
++        self.lm_head = torch.nn.Parameter(torch.randn_like(self.embed_tokens), requires_grad=False)
+         d = config.head_dim
+         # theta ** (-i / half) in Crucible; 1 / theta ** (2i / d) here: the same angles, and the
+         # premise check (B10.md §2) put the logit difference at 5.7e-6 in fp32.
