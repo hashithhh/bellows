@@ -1,0 +1,1 @@
+{"model_dir": "/home/hashithhh/.cache/bellows-models/crucible-s25-4a80d07c", "samples": "/home/hashithhh/projects/bellows-pt/results/b10-perf-20261215-70fde4b/samples.jsonl", "details": "/home/hashithhh/projects/bellows-pt/results/b10-perf-20261215-70fde4b/details.json", "levels": [16], "arms": ["sequential", "static", "continuous"], "warmup": 1, "n": 5}

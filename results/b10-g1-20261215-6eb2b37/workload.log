@@ -1,0 +1,10 @@
+{
+ "verdict": "pass",
+ "batch_verdict": {
+  "verdict": "PASS",
+  "reasons": [],
+  "provisional": true
+ },
+ "failures": [],
+ "invalid": []
+}

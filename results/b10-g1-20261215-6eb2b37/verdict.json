@@ -1,0 +1,16 @@
+{
+  "coverage_run": "G1",
+  "git_dirty": false,
+  "git_sha": "6eb2b37138760f72d47636ef7147aef078d41def",
+  "inputs_sha256": {
+    "b1.json": "37e538c33ec42df413d47fec28a1d91a00d49855ce4d163041d9344639a9e651",
+    "summary.json": "47c63159833703f0d5f4410e9c0e3e1a80effaf206c0a0874b25ccba122523e1"
+  },
+  "invalid": [],
+  "mutants_log_sha256": "86a282e17d4584956ffcc7f521c7b48932f07c02a20e8acbde6fc950739f6bb8",
+  "mutation_score": "32/32",
+  "provisional": "PASS",
+  "reasons": [],
+  "rules_sha": "6eb2b37138760f72d47636ef7147aef078d41def",
+  "verdict": "PASS"
+}
