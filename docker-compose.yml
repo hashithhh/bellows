@@ -1,0 +1,17 @@
+# docker compose up: a streaming endpoint on http://localhost:8000 (POST /generate, GET /health,
+# GET /metrics). BELLOWS_MODEL is the model directory on the host, for example
+# ~/.cache/bellows-models/qwen3-0.6b-c1899de or a converted Crucible directory.
+services:
+  bellows:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ${BELLOWS_MODEL:?set BELLOWS_MODEL to a model directory}:/model:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

@@ -13,6 +13,9 @@ preemption (G2, 64 blocks), and the mutation check kills 28 of 28 seeded schedul
 
 ## Measured results (Phase 4)
 
+Commit hashes in this section and in `results/` predate a 2026-12-10 rewrite of this repository's
+history (same trees, new hashes); `docs/commit-map.md` maps each one to its current commit.
+
 Bellows process: RTX 4050 Laptop GPU (6 GB) capped at 60 W with Dynamic Boost off, driver
 595.99.02, CUDA 13.2, PyTorch 2.15.0+cu132, Qwen3-0.6B (revision `c1899de`) in bf16, engine
 commit `8f6ff55`. Each measurement is pre-registered in `bench/prereg/` (the curve's one
@@ -45,5 +48,27 @@ vLLM is a measured baseline here, not a target. For B8 vLLM ran in its own envir
 16 sequences and 4,096 tokens per step. B6 profiles Bellows only: in the profiled windows Bellows' decode
 steps leave the GPU idle most of the time, which is consistent with the B8 gap but does not measure
 vLLM. The point of this project is the scheduler and the memory manager, measured honestly.
+
+## Run it
+
+```sh
+BELLOWS_MODEL=~/models/qwen3-0.6b docker compose up        # needs the NVIDIA container runtime
+curl -N localhost:8000/generate -d '{"prompt": "Hello", "max_new_tokens": 32}' \
+     -H 'content-type: application/json'
+```
+
+Or without Docker: `uv sync --extra cu132 --group test`, then
+`PYTHONPATH=src uv run python -m bellows.serve --model-dir <dir>`. `<dir>` is a Hugging Face
+Qwen3 directory (served in bf16), or a Crucible model converted with
+`python -m scripts.convert_crucible <checkpoint.pt> <tokenizer.model> <out dir>` (served in fp32).
+`GET /metrics` gives queue depth, batch size and KV-cache use in Prometheus format.
+
+## Phase 5: serving Crucible
+
+Crucible is a 26M-parameter model trained from scratch in a separate project.
+Bellows serves it through the same engine (`src/bellows/model/crucible.py`, which reuses the Qwen3
+forward's attention, paging and batching). Its correctness gate and benchmark are registered in
+`bench/prereg/B10.md`; until its counted runs are in `results/`, no Crucible number is claimed
+here.
 
 Licensed under Apache-2.0 (see `LICENSE`).
