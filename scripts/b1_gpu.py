@@ -46,7 +46,7 @@ READ_TIMEOUT_S, DEADLINE_S = 60, 300
 # Batch runs (docs/prereg/B1-batch.md): a request may wait for admission for a long time with no
 # bytes, which is not a stall, so each read may take as long as the whole request.
 BATCH_TIMEOUT_S = 900
-BATCH_MAX = 16          # B1-batch §1 / proposed ADR-019
+BATCH_MAX = 16          # B1-batch §1 / ADR-019
 BATCH_TOKEN_BUDGET = 2048
 BATCH_POOLS = {"staggered": 320, "all": 64}   # B1-batch §3: G1 and G2 pools, in 16-token blocks
 KV_BLOCK_SIZE = 16  # ADR-011

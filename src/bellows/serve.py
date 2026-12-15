@@ -2,7 +2,7 @@
 runs). One model per process, picked by its directory:
 
 - a converted Crucible directory (config.json says "architecture": "crucible",
-  scripts/convert_crucible.py): fp32 (B10, proposed ADR-021), context 512, EOS from config.json;
+  scripts/convert_crucible.py): fp32 (B10, ADR-021), context 512, EOS from config.json;
 - otherwise a Hugging Face Qwen3 directory (config.json, model.safetensors, tokenizer.json,
   generation_config.json): bf16, as every Phase 4 number was measured.
 
@@ -21,7 +21,7 @@ from pathlib import Path
 
 BLOCK_SIZE = 16          # ADR-011
 MAX_BATCH = 16           # ADR-019
-KV_BLOCKS = 320          # ADR-020 (proposed): the pool every Phase 4 throughput number used
+KV_BLOCKS = 320          # ADR-020: the pool every Phase 4 throughput number used
 
 
 class HFCodec:
