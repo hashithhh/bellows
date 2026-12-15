@@ -68,7 +68,30 @@ Qwen3 directory (served in bf16), or a Crucible model converted with
 Crucible is a 26M-parameter model trained from scratch in a separate project.
 Bellows serves it through the same engine (`src/bellows/model/crucible.py`, which reuses the Qwen3
 forward's attention, paging and batching). Its correctness gate and benchmark are registered in
-`bench/prereg/B10.md`; until its counted runs are in `results/`, no Crucible number is claimed
-here.
+`bench/prereg/B10.md` (with two dated amendments: the G2 pool raised from 64 to 96 blocks, and
+the full Crucible commit recorded as the model revision).
+
+**B10 correctness (PASS).** 32 fixed TinyStories prompts (18–177 tokens), up to 128 new tokens,
+greedy, strict fp32 with the `math` attention backend. The engine over HTTP (E), the cache-free
+reference (R) and Crucible's own training code (O) agree on every token: 4,096 compared steps for
+each pair, 0 divergences, in both runs. G1 (staggered arrivals, 320-block pool, max batch 16,
+63 mid-flight joins, 0 preemptions) at `6eb2b37`; G2 (all at once, 96-block pool, max batch 16,
+42 preemptions) at `70fde4b`. 18 of the 32 prompts reach EOS under R. Mutant score 32/32.
+Data: `results/b10-g1-20261215-6eb2b37`, `results/b10-g2-20261215-70fde4b`.
+
+**B10 throughput (no threshold).** The B2 workload on Crucible: 16 concurrent clients, the
+128-token prompt, 32 new tokens, fp32, 1 warm-up and 5 counted trials at `70fde4b`. p50 (p95)
+over trials:
+
+| Arm | Throughput tok/s | TTFT p50 ms | ITL p50 ms |
+|---|---|---|---|
+| sequential | 136.8 (138.9) | 3505 (3571) | 7.1 (7.2) |
+| static batching | 208.6 (213.5) | 1829 (1889) | 18.3 (18.9) |
+| continuous batching | 259.6 (266.0) | 112 (118) | 58.6 (62.7) |
+
+Continuous over sequential: 1.92× (p95 1.94×); continuous over static: 1.25× (1.29×). This is a
+26M model in fp32, so it is a scheduling result, not a model-speed one; it is not compared with
+vLLM. Environment: RTX 4050 Laptop at a 60 W cap (nvidia-powerd stopped), driver 595.112.07,
+CUDA 13.2, PyTorch 2.15.0+cu132. Data: `results/b10-perf-20261215-70fde4b`.
 
 Licensed under Apache-2.0 (see `LICENSE`).
