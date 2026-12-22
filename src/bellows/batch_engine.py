@@ -172,7 +172,22 @@ class BatchEngine:
             self._inbox.put((request, tuple(prompt), int(max_new_tokens), bool(ignore_eos), t_ns))
         return request
 
+    def cancel(self, request: BatchRequest) -> None:
+        """Stop a request whose caller has gone: it gets Done("cancelled") between two steps, and
+        its seat and blocks go to the requests still waiting. Does nothing once it has ended."""
+        with self._lock:
+            # Queued behind the request's own submit, so the engine thread has always seen it.
+            if self._open and id(request) in self._unanswered:
+                self._inbox.put(_Control(lambda: self._cancel(request)))
+
     # Everything below runs on the engine thread only.
+
+    def _cancel(self, request: BatchRequest) -> None:
+        for seq in [*self.scheduler.running, *self.scheduler.waiting]:
+            if seq.payload["request"] is request:
+                self._finish(seq, "cancelled", None)
+                self._gauges(len(self.scheduler.running))
+                return
 
     def _record(self, event: str, t_ns: int | None = None, **fields) -> None:
         if self.trace is not None:

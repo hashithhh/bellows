@@ -9,7 +9,8 @@ runs). One model per process, picked by its directory:
 The engine is the continuous-batching BatchEngine with a paged pool, with the measured
 defaults: 16-token blocks (ADR-011), max batch 16 (ADR-019), prefill budget = max context
 (ADR-019), prefix caching off (B1 at batch > 1 was gated with it off, B1-batch §1). Endpoints:
-POST /generate (SSE), GET /health, GET /metrics (docs/specs/server.md, metrics.md).
+POST /generate (SSE), POST /v1/completions, GET /v1/models, GET /health, GET /metrics
+(docs/specs/server.md, metrics.md).
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from pathlib import Path
 BLOCK_SIZE = 16          # ADR-011
 MAX_BATCH = 16           # ADR-019
 KV_BLOCKS = 320          # ADR-020: the pool every Phase 4 throughput number used
+MAX_WAITING = 256        # requests waiting before a new one gets 429 (docs/decisions.md)
 
 
 class HFCodec:
@@ -66,7 +68,8 @@ def load(model_dir: Path, device: str, max_len: int | None):
     return model, codec, eos, max_len or min(context, 2048)
 
 
-def build(model_dir, *, device="cuda", kv_blocks=KV_BLOCKS, max_len=None):
+def build(model_dir, *, device="cuda", kv_blocks=KV_BLOCKS, max_len=None,
+          max_waiting=MAX_WAITING):
     """(app, engine), the engine not yet started."""
     from bellows.batch_engine import BatchEngine
     from bellows.kv.allocator import KVPool
@@ -77,7 +80,9 @@ def build(model_dir, *, device="cuda", kv_blocks=KV_BLOCKS, max_len=None):
                   device=device)
     engine = BatchEngine(model, max_len=max_len, eos_ids=eos, kv_pool=pool,
                          max_batch=MAX_BATCH)
-    return create_app(engine, codec), engine
+    app = create_app(engine, codec, model_name=Path(model_dir).resolve().name,
+                     max_waiting=max_waiting)
+    return app, engine
 
 
 def main(argv=None):
@@ -91,11 +96,13 @@ def main(argv=None):
     parser.add_argument("--max-len", type=int, default=None,
                         help="longest prompt + output per request (default: the model's context, "
                              "at most 2,048)")
+    parser.add_argument("--max-waiting", type=int, default=MAX_WAITING,
+                        help="answer 429 while this many requests already wait")
     args = parser.parse_args(argv)
     import uvicorn
 
     app, engine = build(args.model_dir, device=args.device, kv_blocks=args.kv_blocks,
-                        max_len=args.max_len)
+                        max_len=args.max_len, max_waiting=args.max_waiting)
     engine.start()
     try:
         uvicorn.run(app, host=args.host, port=args.port, log_level="info")

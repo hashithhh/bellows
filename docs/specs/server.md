@@ -48,6 +48,17 @@ A valid request gets **200** with `content-type: text/event-stream`. Every event
 `prompt_token_ids` lets B1 check that the server tokenised the prompt exactly as the harness did
 (B1.md §2). `timing` holds engine diagnostics; the client measures TTFT itself (1.4).
 
+A client that disconnects has its request cancelled, running or waiting (batch engine only; the
+Phase 1 engine finishes the answer). With `max_waiting` set, a request that arrives while that many
+already wait gets **429** with `Retry-After: 1`. Requests that arrived during the current step count
+as waiting.
+
+`POST /v1/completions` (added 2026-12-22), JSON body: `prompt` (required), `max_tokens` (default
+16), `stream` (default `false`), `model` (accepted, not checked), and `temperature` 0 and `n` 1 only.
+Any other field or value is **422**. The answer is an OpenAI `text_completion`; streamed, each event
+is one chunk and the last line is `data: [DONE]`. `finish_reason` is `stop` or `length`. Unlike
+`/generate`, the EOS token is not part of the text. `GET /v1/models` lists the one served model.
+
 `GET /health`: **200** `{"status": "ok"}` while the engine thread is alive, **503** otherwise.
 
 ## The text rule
@@ -73,6 +84,9 @@ character in half), the remainder, U+FFFD included, goes in the final event's `t
 | S6 | `prompt_token_ids` equals `tokenizer.encode(prompt)` | `test_s1_stream_matches_oracle` |
 | S7 | An engine error mid-stream ends that stream with a final event `reason="error"`; the next request works | `test_s7_error_mid_stream` |
 | S8 | `/health` is 503 once the engine has stopped | `test_s8_health_after_stop` |
+| D1–D3 | A client that leaves frees its seat, blocks or place in line; the other streams keep their exact tokens | `test_completions.py`, `test_d1`–`test_d3` |
+| Q1 | A full waiting line answers 429 | `test_completions.py`, `test_q1` |
+| O1–O4 | `/v1/completions` gives the oracle's text, streamed or not, hides EOS and refuses what it cannot do | `test_completions.py`, `test_o1`–`test_o4` |
 
 ## How the tests run
 

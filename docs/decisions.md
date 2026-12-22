@@ -13,7 +13,8 @@ project notes (Bellows - Decisions); this table says which one covers each const
 | Prefill token budget | max context | `BatchEngine(token_budget=None)` | ADR-019 | accepted |
 | Queue policy | strict FCFS, newest-arrival victim | `scheduler.py` | ADR-019 | accepted |
 | Served KV pool | 320 blocks | `bellows.serve.KV_BLOCKS` | ADR-020 | accepted |
-| Sampling | greedy only | `server.GenerateBody` refuses sampling fields | ADR-010 | accepted |
+| Longest waiting line | 256 requests, then 429 | `bellows.serve.MAX_WAITING` | none yet | chosen 2026-12-22, not measured |
+| Sampling | greedy only | `server.GenerateBody` and `CompletionBody` refuse sampling fields | ADR-010 | accepted |
 | Served dtype | Qwen3 bf16; Crucible fp32 | `bellows.serve.load` | ADR-016, ADR-021 | accepted |
 | Default served max length | model context, at most 2,048 | `bellows.serve.load` | ADR-020 | accepted |
 | B1 bf16 near-tie ε | 1.9 | `docs/prereg/B1.md` | ADR-008 | accepted |

@@ -41,6 +41,9 @@ clients ──▶ HTTP server ──▶ waiting queue ──▶ scheduler ──
 - **Paged memory:** the model's working memory (its KV cache) is split into blocks of 16 tokens, taken
   only as an answer grows.
 - **Preemption:** when memory runs out, the newest request gives its blocks back and continues later.
+- **Cancelling:** when someone leaves mid-answer, their request stops and its memory is freed. In one
+  check with six people leaving at once, that took 0.03 s. Before, the server spent 16 s finishing
+  answers nobody would read.
 - **Prefix caching:** requests that start with the same text share those blocks. On a shared 512-token
   opening, the typical wait for a first token fell from 55 ms to 42 ms.
 
@@ -57,7 +60,18 @@ curl -N localhost:8000/generate -d '{"prompt": "Hello", "max_new_tokens": 32}' \
      -H 'content-type: application/json'
 ```
 
-To run without Docker or to serve Crucible, see [the details](docs/details.md#run-it).
+It also accepts plain completion requests from the OpenAI client library:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:8000/v1", api_key="none")
+print(client.completions.create(model="qwen3", prompt="Hello", max_tokens=32).choices[0].text)
+```
+
+**No GPU?** [Serve the 26M-parameter Crucible model on a CPU](docs/details.md#try-it-without-a-gpu).
+
+When 256 requests are already waiting, new ones get a "try again" answer (HTTP 429).
 `GET /metrics` reports queue depth, batch size and memory use for Prometheus.
 
 ## Read the code

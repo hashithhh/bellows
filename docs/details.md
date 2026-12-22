@@ -65,6 +65,37 @@ Qwen3 directory (served in bf16), or a Crucible model converted with
 `python -m scripts.convert_crucible <checkpoint.pt> <tokenizer.model> <out dir>` (served in fp32).
 `GET /metrics` gives queue depth, batch size and KV-cache use in Prometheus format.
 
+`POST /v1/completions` takes the part of OpenAI's request format that a greedy server can honour:
+`prompt`, `max_tokens`, `stream`, and `temperature` only as 0. Leaving `temperature` out also gives
+greedy output. Anything else is refused with 422. There is no chat endpoint.
+
+### Try it without a GPU
+
+This serves [Crucible](https://github.com/hashithhh/crucible), a 26M-parameter story model, on a CPU.
+
+```sh
+uv sync --extra cpu --group test
+curl -LO https://github.com/hashithhh/crucible/releases/download/v1.0/crucible-s25.pt
+curl -LO https://github.com/hashithhh/crucible/raw/main/models/tinystories-2048.model
+PYTHONPATH=src uv run --no-sync python -m scripts.convert_crucible crucible-s25.pt tinystories-2048.model crucible-served
+PYTHONPATH=src uv run --no-sync python -m bellows.serve --model-dir crucible-served --device cpu
+```
+
+Then, in another terminal:
+
+```sh
+curl localhost:8000/v1/completions -H 'content-type: application/json' \
+     -d '{"prompt": "Once upon a time, a little fox", "max_tokens": 60}'
+```
+
+### When a client leaves
+
+A request whose client disconnects is cancelled between two steps, whether it is running or waiting.
+One check on 2026-12-22, on a laptop CPU with Crucible: six streams of 400 tokens were closed after
+the first token of each. Memory was free again after 0.03 s. The version before this change kept
+writing for 15.9 s. This is a single run that shows the behaviour, not a registered benchmark. The
+GPU results above were measured before this change and have not been repeated.
+
 ## Phase 5: serving Crucible
 
 Crucible is a 26M-parameter model trained from scratch in a separate project.
