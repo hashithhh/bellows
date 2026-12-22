@@ -1,5 +1,7 @@
 # Bellows
 
+Sole developer: Hashith Alakunta.
+
 A server that lets one small GPU answer many people at once. Bellows runs a language model in plain
 PyTorch and handles two things itself: which requests run together, and where each one's memory goes.
 
