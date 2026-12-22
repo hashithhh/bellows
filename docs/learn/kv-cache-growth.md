@@ -2,7 +2,7 @@
 
 An explainer for steps 1.3 and 1.4 (`engine.py`). It explains mechanisms and contains no code for
 any Bellows module. Each claim has a source tag in brackets, and the tags are defined at the end.
-The arithmetic is shown so it can be checked. Written on 2026-12-05.
+The arithmetic is shown so it can be checked. Written 2026-12-05.
 
 ## Why a cache works at all
 Qwen3 attention is causal: each position attends only to itself and to earlier positions

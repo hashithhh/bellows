@@ -1,6 +1,6 @@
 # Spec: `src/bellows/engine.py` (Phase 1, owner: Hashith)
 
-Contract, not design. Proposed on 2026-12-05. Hashith may change any signature
+Contract, not design. Proposed 2026-12-05. Hashith may change any signature
 before he starts; the tests change with it in the same commit.
 
 ADR-009: one engine thread owns the model, the GPU and the KV cache. Everyone else talks to it

@@ -2,7 +2,7 @@
 
 An explainer for steps 1.2 to 1.5 (`reference.py` and the B1 gate). It explains mechanisms and
 contains no code for any Bellows module. Each claim has a source tag in brackets, and the tags are
-defined at the end. Written on 2026-12-05.
+defined at the end. Written 2026-12-05.
 
 ## Where this comes from
 ADR-007 says Bellows writes its own forward pass and uses transformers only as a test oracle

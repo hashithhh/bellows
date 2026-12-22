@@ -2,7 +2,7 @@
 
 An explainer for steps 1.3 and 1.4 (`engine.py` and `server.py`, ADR-009). It explains mechanisms
 and contains no code for any Bellows module. Each claim has a source tag in brackets, and the tags
-are defined at the end. Written on 2026-12-05.
+are defined at the end. Written 2026-12-05.
 
 ## The problem: a forward pass blocks the event loop
 An asyncio event loop runs in one thread and runs every callback and Task in that thread. While

@@ -23,7 +23,7 @@ relative to it. Use an isolated throwaway worktree. Keep real patches directly i
 | `max_new_tokens` incremented | A token emitted beyond the registered length |
 | BF16 cast inside the FP32 reference | Reference disagreements with the independent oracle |
 
-A surviving real mutant goes to review with its patch and gate output. Keep
+Record a surviving real mutant with its patch and gate output. Keep
 the real mutation score with the corresponding B1 result.
 
 ## Real mutants against the Phase 1 drafts (2026-12-05)

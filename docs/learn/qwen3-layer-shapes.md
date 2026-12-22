@@ -2,7 +2,7 @@
 
 An explainer for step 1.2 (`model/qwen3.py`). It explains mechanisms and contains no code for any
 Bellows module. Each claim has a source tag in brackets, and the tags are defined at the end.
-Written on 2026-12-05.
+Written 2026-12-05.
 
 ## The numbers behind every shape
 

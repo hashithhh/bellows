@@ -406,7 +406,7 @@ def gated_forward(model, monkeypatch):
 
 
 def test_b16_ttft_metric_uses_the_engines_submit_time(lively, lively_cases, monkeypatch):
-    """review of PR 3: the TTFT histogram must not read the caller's mutable request."""
+    """Review of PR 3: the TTFT histogram must not read the caller's mutable request."""
     gate, entered = gated_forward(lively, monkeypatch)
     eng = make(lively, 64)
     try:
@@ -467,7 +467,7 @@ def test_b18_queue_depth_counts_requests_not_control_calls(lively, lively_cases,
 
 
 def test_b19_stopped_engine_reports_idle_gauges(lively, lively_cases, monkeypatch):
-    """round 2: stop() with requests in flight must not leave /metrics showing them."""
+    """Review round 2: stop() with requests in flight must not leave /metrics showing them."""
     gate, entered = gated_forward(lively, monkeypatch)
     eng = make(lively, 64)
     try:

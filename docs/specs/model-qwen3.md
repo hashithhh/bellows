@@ -1,7 +1,7 @@
 # Spec: `src/bellows/model/qwen3.py` (Phase 1, owner: Hashith)
 
 Contract, not design. It names what the module must do and how the tests hold it to that. How
-it does it is Hashith's. Proposed on 2026-12-05. Hashith may change any signature
+it does it is Hashith's. Proposed 2026-12-05. Hashith may change any signature
 before he starts; the tests change with it in the same commit.
 
 ADR-007: Bellows runs its own Qwen3 forward pass on HF safetensors weights; transformers is a

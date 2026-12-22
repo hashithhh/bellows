@@ -110,7 +110,7 @@ def test_profiled_cohort_on_cpu_sees_the_engine_ranges(tiny_checkpoint, monkeypa
 
 def test_window_whose_last_step_drains_the_cohort_still_closes(tiny_checkpoint, monkeypatch,
                                                                tmp_path):
-    """round 2: one request, 4 tokens = 4 steps; the window opens at the end of step 1 and
+    """Review round 2: one request, 4 tokens = 4 steps; the window opens at the end of step 1 and
     its 3rd step is the cohort's last, after which the engine is idle."""
     torch = pytest.importorskip("torch")
     pytest.importorskip("uvicorn")
@@ -168,7 +168,7 @@ def test_run_on_engine_thread_returns_and_reraises(tiny_checkpoint):
 
 
 def test_run_on_engine_thread_never_reports_an_unrun_call_as_done(tiny_checkpoint):
-    """review of PR 3: a call discarded at shutdown, or one the caller gave up on, must
+    """Review of PR 3: a call discarded at shutdown, or one the caller gave up on, must
     not look like a successful None, and an abandoned call must not run late."""
     torch = pytest.importorskip("torch")
     qwen3 = require_module("bellows.model.qwen3")
@@ -204,7 +204,7 @@ def test_run_on_engine_thread_never_reports_an_unrun_call_as_done(tiny_checkpoin
 
 
 def test_run_on_engine_thread_from_the_engine_thread_runs_inline(tiny_checkpoint):
-    """round 3: a nested call must not queue behind itself until the timeout."""
+    """Review round 3: a nested call must not queue behind itself until the timeout."""
     torch = pytest.importorskip("torch")
     qwen3 = require_module("bellows.model.qwen3")
     from bellows.kv.allocator import KVPool

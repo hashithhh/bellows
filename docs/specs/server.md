@@ -1,6 +1,6 @@
 # Spec: `src/bellows/server.py` (Phase 1, owner: Hashith)
 
-Contract, not design. Proposed on 2026-12-05. Hashith may change any name before he
+Contract, not design. Proposed 2026-12-05. Hashith may change any name before he
 starts; the tests and `bench/prereg/1.4.md` change with it.
 
 FastAPI app, served by uvicorn. It streams token ids over SSE because B1 compares ids, not text
@@ -81,7 +81,7 @@ In-process ASGI transports buffer whole responses and would hide streaming bugs:
 `ASGITransport` collects every body part before it returns (`httpx/_transports/asgi.py:128-187`,
 read 2026-12-05). So the tests do not use them. The tests skip until `bellows.server`,
 `bellows.engine` and `bellows.model.qwen3` exist, and until `fastapi`, `uvicorn` and `httpx` are
-installed (request R1).
+installed.
 
 Dependency trap, found 2026-12-05: fastapi 0.165.1 with opentelemetry-api 1.46.0 answers every
 request with 500 (`TypeError: get_logger() takes 1 positional argument…`). opentelemetry 1.46.0

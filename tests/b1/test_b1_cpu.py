@@ -3,7 +3,7 @@ the transformers oracle, on the lively tiny fp32 checkpoint (tests/conftest.py).
 
 This is the CPU half of step 1.5 and the EOS fallback of docs/prereg/B1.md §8(a): EOS is driven
 through the real engine-and-server stream, with an EOS id the tiny model is known to emit. It
-skips until the owner modules exist. The GPU run (pinned model, gate prompts) uses the
+skips until the owner modules exist. The GPU run (pinned model, gate prompts) is separate, with the
 same harness.
 """
 

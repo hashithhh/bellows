@@ -1,6 +1,6 @@
 # Spec: `src/bellows/reference.py` (Phase 1, owner: Hashith)
 
-Contract, not design. Proposed on 2026-12-05; Hashith may change any signature
+Contract, not design. Proposed 2026-12-05; Hashith may change any signature
 before he starts, and the tests change with it in the same commit.
 
 The reference is B1's judge (ADR-008; docs/prereg/B1.md §3–§4): greedy decoding defined as

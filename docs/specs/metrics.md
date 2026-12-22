@@ -1,7 +1,8 @@
 # Spec: `src/bellows/metrics.py` and `GET /metrics` (Phase 4, step 4.8)
 
-Contract, not design. Drafted 2026-12-07, from
-`bench/DRAFT-metrics-spec.md`.
+Contract, not design. Drafted 2026-12-07 (Phase 4), from
+`bench/DRAFT-metrics-spec.md`; owner check pending. Phase 4 started before the Phase 3 gate
+closed, at Hashith's request.
 
 ## Interface
 

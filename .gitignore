@@ -12,3 +12,4 @@ build/
 hf_cache/
 # Profiler traces are large; commit summaries, not traces
 *.pt.trace.json
+private-notes/

@@ -1,6 +1,6 @@
 # Spec: `src/bellows/scheduler.py` and `src/bellows/batch_engine.py` (Phase 3)
 
-Contract, not design. Drafted 2026-12-06.
+Contract, not design. Drafted 2026-12-06 (Phase 3); owner check pending.
 Policy and constants: `bench/prereg/B5.md` §2 (ADR-019); preemption by recompute
 (ADR-013); one mixed prefill + decode forward per step, no chunked prefill (ADR-014); one engine
 thread owns model, pool and scheduler (ADR-009).

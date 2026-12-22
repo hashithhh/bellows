@@ -1,7 +1,8 @@
 """Self-tests of the B1 harness (tests/b1/harness.py) with synthetic judges.
 
 They need no owner module, so they run before any engine exists. Each one pins a rule of
-docs/prereg/B1.md to a case the harness must get right, including the counterexample from review of the B1 draft.
+docs/prereg/B1.md to a case the harness must get right, including the counterexample from the
+review of the B1 draft.
 """
 
 import base64
@@ -136,7 +137,7 @@ def test_bf16_allows_only_margins_below_eps():
 
 
 def test_review_counterexample_needs_e_judged_by_o():
-    # From review of the B1 draft (6140f5f, finding 1). R and E share a forward-pass bug
+    # From the review of the B1 draft (6140f5f, finding 1). R and E share a forward-pass bug
     # that shows only at prefix [0, 1]. E takes an allowed near-tie at step 0 (margin 0.01 <=
     # ε 0.02), reaching that prefix. R judged by O never sees [0, 1]; E judged by R agrees with
     # the bug; only E judged by O catches it.

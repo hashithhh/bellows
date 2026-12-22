@@ -7,7 +7,7 @@ block and the file writing belong to the result writer (X1).
 
 The harness loads no model and starts no server. The caller passes a running server's URL, a
 tokenizer's `encode`, and the judges. So the same code serves the CPU test
-(tests/b1/test_b1_cpu.py, tiny model) and the GPU run (the benchmark lane, under the GPU lock).
+(tests/b1/test_b1_cpu.py, tiny model) and the GPU run (under the GPU lock).
 
 A judge is a function `(prompt_ids, continuation) -> list[Step]`: step i is scored on
 `prompt_ids + continuation[:i]`, the candidate's own prefix. `reference_judge` wraps

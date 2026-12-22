@@ -22,5 +22,4 @@ Citations of `cc/1.2` and `cc/1.3` files point at commits now on `main` (merged 
 `385dcfc`). `docs/prereg/B1.md` is still on the unmerged `cc/1.0`; its line and section numbers
 are that branch's.
 
-Written on 2026-12-05 (backlog C3). Backlog item X9 is meant to re-check every claim at
-its source.
+Written 2026-12-05.
